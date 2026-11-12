@@ -246,6 +246,7 @@ const SolicitudCompra = ({ user }) => {
                 <option value="En Revisión">En revisión</option>
                 <option value="Aprobado">Aprobado</option>
                 <option value="Rechazado">Rechazado</option>
+                <option value="COMPRA PARCIAL">Compra parcial</option>
                 <option value="COMPRADO">Comprado</option>
               </select>
             </div>
@@ -397,8 +398,8 @@ const styles = {
   td: { padding: '12px', fontSize: '13px' },
   badgeEstado: (e) => ({ 
     padding: '4px 10px', borderRadius: '12px', fontSize: '10px', fontWeight: '700', 
-    background: e === 'Aprobado' ? '#dcfce7' : e === 'Rechazado' ? '#fee2e2' : e === 'COMPRADO' ? '#e0f2fe' : '#fef3c7', 
-    color: e === 'Aprobado' ? '#166534' : e === 'Rechazado' ? '#991b1b' : e === 'COMPRADO' ? '#0369a1' : '#92400e' 
+    background: e === 'Aprobado' ? '#dcfce7' : e === 'Rechazado' ? '#fee2e2' : e === 'COMPRADO' ? '#e0f2fe' : e === 'COMPRA PARCIAL' ? '#ffedd5' : '#fef3c7',
+    color: e === 'Aprobado' ? '#166534' : e === 'Rechazado' ? '#991b1b' : e === 'COMPRADO' ? '#0369a1' : e === 'COMPRA PARCIAL' ? '#9a3412' : '#92400e'
   }),
   urgenciaLabel: (u) => ({ fontSize: '11px', fontWeight: '700', color: u === 'ALTA' ? '#dc2626' : '#64748b' }),
   actions: { display: 'flex', gap: '12px', justifyContent: 'center' },

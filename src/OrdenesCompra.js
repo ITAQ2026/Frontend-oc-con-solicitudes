@@ -10,6 +10,7 @@ const OrdenesCompra = ({ user }) => {
   const [proveedores, setProveedores] = useState([]);
   const [solicitudesAprobadas, setSolicitudesAprobadas] = useState([]);
   const [historial, setHistorial] = useState([]);
+  const [facturasPorOrden, setFacturasPorOrden] = useState({});
   const [items, setItems] = useState([{ producto: '', cantidad: 1, precio: '', moneda: 'PESOS', iva: '21%' }]);
   
   const [form, setForm] = useState({
@@ -21,7 +22,9 @@ const OrdenesCompra = ({ user }) => {
     especificaciones: '',
     autoriza: 'LUCRECIA CAPÓ LLORENTE',
     retira: '',
-    solicitudIds: []
+    solicitudIds: [],
+    // Solicitudes que se dan por completas aunque les queden ítems sin comprar
+    solicitudesCompletas: []
   });
 
   const isAdminPrincipal = (user?.email || '').toLowerCase().trim() === 'admin@sistema.com';
@@ -34,24 +37,48 @@ const OrdenesCompra = ({ user }) => {
     try {
       const [resProv, resSol, resHistorial] = await Promise.all([
         api.get('/api/proveedores'),
-        api.get('/api/solicitudes?rol=admin'),
+        // Aprobadas y con compra parcial, con lo que falta comprar de cada ítem
+        api.get('/api/ordenes-compra/solicitudes-pendientes'),
         api.get('/api/ordenes-compra')
       ]);
       setProveedores(resProv.data || []);
-      
-      // Filtrar para que NO aparezcan las que ya están en estado "COMPRADO"
-      const filtradas = (resSol.data || []).filter(s => s.estado === 'Aprobado');
-      setSolicitudesAprobadas(filtradas);
+      setSolicitudesAprobadas(resSol.data || []);
       
       setHistorial(resHistorial.data?.sort((a, b) => b.id - a.id) || []);
     } catch (err) {
       console.error("Error cargando datos:", err);
     }
+
+    // Facturas de cada orden (una orden puede tener varias y una factura cubrir varias órdenes)
+    try {
+      const resFacturas = await api.get('/api/facturas');
+      const mapa = {};
+      (resFacturas.data || []).forEach(f => {
+        const ids = f.ordenes_compra?.length ? f.ordenes_compra.map(o => o.id) : (f.orden_compra_id ? [f.orden_compra_id] : []);
+        ids.forEach(id => { (mapa[id] = mapa[id] || []).push(f.numero_factura); });
+      });
+      setFacturasPorOrden(mapa);
+    } catch (err) {
+      console.error("Error cargando facturas:", err);
+    }
   };
 
   const itemVacio = () => ({ producto: '', cantidad: 1, precio: '', moneda: 'PESOS', iva: '21%' });
 
+  // Ítems de la solicitud que faltan comprar, vinculados a su posición en la
+  // solicitud para que el sistema sepa qué queda pendiente.
   const itemsDeSolicitud = (sol) => {
+    if (Array.isArray(sol.avance)) {
+      return sol.avance
+        .filter(a => a.pendiente > 0)
+        .map(a => ({
+          ...itemVacio(),
+          producto: a.producto,
+          cantidad: a.pendiente,
+          solicitudOrigen: sol.id,
+          solicitudItemIdx: a.idx
+        }));
+    }
     let itemsExtraidos = [];
     try {
       itemsExtraidos = typeof sol.items === 'string' ? JSON.parse(sol.items) : (sol.items || []);
@@ -70,7 +97,11 @@ const OrdenesCompra = ({ user }) => {
   const toggleSolicitud = (sol) => {
     const seleccionada = form.solicitudIds.includes(sol.id);
     if (seleccionada) {
-      setForm({ ...form, solicitudIds: form.solicitudIds.filter(id => id !== sol.id) });
+      setForm({
+        ...form,
+        solicitudIds: form.solicitudIds.filter(id => id !== sol.id),
+        solicitudesCompletas: form.solicitudesCompletas.filter(id => id !== sol.id)
+      });
       const restantes = items.filter(i => i.solicitudOrigen !== sol.id);
       setItems(restantes.length ? restantes : [itemVacio()]);
     } else {
@@ -78,6 +109,27 @@ const OrdenesCompra = ({ user }) => {
       const actuales = items.filter(i => i.producto.trim() !== '' || i.solicitudOrigen);
       setItems([...actuales, ...itemsDeSolicitud(sol)]);
     }
+  };
+
+  // Lo que le quedará pendiente a cada solicitud marcada si se guarda la orden
+  // tal como está (pendiente actual menos lo que se carga en esta orden).
+  const pendientesTrasOrden = (sol) => {
+    if (!Array.isArray(sol.avance)) return [];
+    return sol.avance
+      .map(a => {
+        const enEstaOrden = items
+          .filter(it => it.solicitudOrigen === sol.id && it.solicitudItemIdx === a.idx)
+          .reduce((total, it) => total + (Number(it.cantidad) || 0), 0);
+        return { ...a, restante: Math.max(a.pendiente - enEstaOrden, 0) };
+      })
+      .filter(a => a.restante > 0);
+  };
+
+  const toggleCompleta = (solId) => {
+    const completas = form.solicitudesCompletas.includes(solId)
+      ? form.solicitudesCompletas.filter(id => id !== solId)
+      : [...form.solicitudesCompletas, solId];
+    setForm({ ...form, solicitudesCompletas: completas });
   };
 
   // Referencias SC-x de una orden (historial) o del formulario
@@ -218,17 +270,25 @@ const OrdenesCompra = ({ user }) => {
           cantidad: Number(it.cantidad) || 1,
           precio: Number(it.precio) || 0,
           moneda: it.moneda || 'PESOS',
-          iva: it.iva || '21%'
-        }))
+          iva: it.iva || '21%',
+          ...(it.solicitudOrigen && it.solicitudItemIdx != null
+            ? { solicitud_id: it.solicitudOrigen, solicitud_item_idx: it.solicitudItemIdx }
+            : {})
+        })),
+        solicitudesCompletas: form.solicitudesCompletas.filter(id => form.solicitudIds.includes(id))
       };
 
-      // 1. Enviamos la orden. EL BACKEND YA MARCA LAS SOLICITUDES COMO COMPRADO.
+      // 1. Enviamos la orden. El backend marca cada solicitud como COMPRADO o
+      // COMPRA PARCIAL según lo que le quede pendiente.
       const res = await api.post('/api/ordenes-compra', payload);
 
-      const cant = form.solicitudIds.length;
-      alert(cant > 1
-        ? `✅ Orden de compra generada. ${cant} solicitudes procesadas.`
-        : "✅ Orden de compra generada y Solicitud procesada.");
+      const parciales = solicitudesAprobadas
+        .filter(s => form.solicitudIds.includes(s.id) && !form.solicitudesCompletas.includes(s.id))
+        .filter(s => pendientesTrasOrden(s).length > 0)
+        .map(s => `SC-${s.id}`);
+      alert(parciales.length
+        ? `✅ Orden de compra generada. Quedan ítems pendientes en ${parciales.join(', ')} (compra parcial).`
+        : "✅ Orden de compra generada. Solicitudes completas.");
 
       // 2. Generar PDF
       exportarPDF(items, { ...res.data, solicitudIds: form.solicitudIds, especificaciones: form.especificaciones, retira: form.retira });
@@ -236,7 +296,7 @@ const OrdenesCompra = ({ user }) => {
       // 3. Limpiar y recargar
       cargarDatos();
       setItems([itemVacio()]);
-      setForm({ ...form, proveedorNombre: '', solicitudIds: [], especificaciones: '', tiempoEstimado: '', retira: '' });
+      setForm({ ...form, proveedorNombre: '', solicitudIds: [], solicitudesCompletas: [], especificaciones: '', tiempoEstimado: '', retira: '' });
     } catch (err) { 
       console.error("Error detallado del servidor:", err.response?.data);
       alert("Error: " + (err.response?.data?.message || "No se pudo guardar la orden")); 
@@ -264,8 +324,12 @@ const OrdenesCompra = ({ user }) => {
     labelVinculo: { fontSize: '12px', fontWeight: '800', color: '#0369a1', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' },
     ayudaVinculo: { fontSize: '12px', color: '#0c4a6e', margin: '0 0 10px 0' },
     listaSolicitudes: { maxHeight: '220px', overflowY: 'auto', background: 'white', borderRadius: '8px', border: '1px solid #7dd3fc' },
-    filaSolicitud: { display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '14px', cursor: 'pointer' },
+    filaSolicitud: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '10px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '14px', cursor: 'pointer' },
     filaSolicitudMarcada: { background: '#f0f9ff' },
+    badgeParcial: { background: '#fef3c7', color: '#92400e', borderRadius: '6px', padding: '2px 8px', fontSize: '11px', fontWeight: '800' },
+    yaEnOrdenes: { marginLeft: 'auto', fontSize: '11px', color: '#64748b' },
+    avisoPendiente: { marginTop: '8px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', borderRadius: '8px', padding: '10px 12px', fontSize: '12px' },
+    checkCompleta: { display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', fontWeight: '700', cursor: 'pointer' },
     sinSolicitudes: { padding: '12px', fontSize: '13px', color: '#94a3b8' },
     resumenVinculo: { marginTop: '10px', fontSize: '12px', fontWeight: '700', color: '#0369a1' },
     sectionItems: { background: '#ffffff', padding: '15px', borderRadius: '12px', marginBottom: '15px', border: '1px solid #e2e8f0' },
@@ -290,6 +354,8 @@ const OrdenesCompra = ({ user }) => {
             <label style={styles.labelVinculo}><ClipboardList size={14}/> 1. Vincular Solicitudes de Compra (Aprobadas)</label>
             <p style={styles.ayudaVinculo}>
               Podés marcar varias solicitudes del mismo proveedor para generar una sola orden. Sin marcar ninguna, es compra directa.
+              Para comprar una solicitud en distintos proveedores, borrá de esta orden los ítems que vas a comprar en otro lado:
+              la solicitud queda en COMPRA PARCIAL con lo pendiente, lista para la próxima orden.
             </p>
             <div style={styles.listaSolicitudes}>
               {solicitudesAprobadas.length === 0 && (
@@ -303,6 +369,12 @@ const OrdenesCompra = ({ user }) => {
                     <strong>SC-{s.id}</strong>
                     <span>{s.solicitante}</span>
                     <span style={{ color: '#64748b' }}>{s.area}</span>
+                    {s.estado === 'COMPRA PARCIAL' && <span style={styles.badgeParcial}>COMPRA PARCIAL</span>}
+                    {s.ordenes?.length > 0 && (
+                      <span style={styles.yaEnOrdenes}>
+                        Ya en {s.ordenes.map(o => `OC-${String(o.id).padStart(4, '0')} (${o.proveedor})`).join(', ')}
+                      </span>
+                    )}
                   </label>
                 );
               })}
@@ -312,6 +384,25 @@ const OrdenesCompra = ({ user }) => {
                 ? `Seleccionadas: ${refsSolicitudes(form).join(', ')}`
                 : 'Compra directa (sin solicitud previa)'}
             </div>
+            {solicitudesAprobadas
+              .filter(s => form.solicitudIds.includes(s.id))
+              .map(s => {
+                const restantes = pendientesTrasOrden(s);
+                if (!restantes.length) return null;
+                const completa = form.solicitudesCompletas.includes(s.id);
+                return (
+                  <div key={s.id} style={styles.avisoPendiente}>
+                    <div>
+                      <strong>SC-{s.id}</strong> {completa ? 'se dará por completa aunque falte:' : 'quedará en COMPRA PARCIAL. Falta comprar:'}
+                      {' '}{restantes.map(a => `${a.restante} x ${a.producto}`).join(' / ')}
+                    </div>
+                    <label style={styles.checkCompleta}>
+                      <input type="checkbox" checked={completa} onChange={() => toggleCompleta(s.id)} />
+                      Dar por completa (lo que falta ya no se va a comprar)
+                    </label>
+                  </div>
+                );
+              })}
           </div>
 
           <div style={styles.sectionItems}>
@@ -376,6 +467,7 @@ const OrdenesCompra = ({ user }) => {
               <th style={{padding: '12px'}}>FECHA</th>
               <th style={{padding: '12px'}}>PROVEEDOR</th>
               <th style={{padding: '12px'}}>GENERÓ</th>
+              <th style={{padding: '12px'}}>FACTURAS</th>
               <th style={{padding: '12px', textAlign: 'right'}}>PDF</th>
               {isAdminPrincipal && <th style={{padding: '12px', textAlign: 'right'}}>OCULTAR</th>}
             </tr>
@@ -388,6 +480,11 @@ const OrdenesCompra = ({ user }) => {
                 <td style={{padding: '12px'}}>{new Date(oc.createdAt || oc.fecha).toLocaleDateString()}</td>
                 <td style={{padding: '12px'}}>{oc.proveedorNombre || oc.proveedor}</td>
                 <td style={{padding: '12px'}}>{oc.creado_por_nombre || 'S/D'}</td>
+                <td style={{padding: '12px', fontSize: '12px'}}>
+                  {facturasPorOrden[oc.id]?.length
+                    ? <span style={{color: '#92400e', fontWeight: '600'}}>{facturasPorOrden[oc.id].join(', ')}</span>
+                    : <span style={{color: '#94a3b8'}}>-</span>}
+                </td>
                 <td style={{padding: '12px', textAlign: 'right'}}>
                   <button onClick={() => exportarPDF(oc.items, oc)} style={styles.btnPdfIcon}><Download size={16}/></button>
                 </td>

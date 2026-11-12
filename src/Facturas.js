@@ -4,22 +4,34 @@ import { FileText, Loader2, Save, Trash2 } from 'lucide-react';
 
 const ADMIN_DELETE_EMAIL = 'admin@sistema.com';
 
+const formVacio = () => ({
+  orden_compra_ids: [],
+  proveedor: '',
+  descripcion: '',
+  solicitado_por: '',
+  fecha: new Date().toISOString().slice(0, 10),
+  numero_factura: '',
+  condicion_pago: '',
+  monto_total: '',
+  moneda: 'PESOS',
+  tipo_iva: 'FINAL',
+});
+
+const refOrden = (id) => `OC-${String(id).padStart(4, '0')}`;
+
+// Órdenes que cubre una factura (las facturas viejas solo traen orden_compra_id)
+const idsOrdenes = (factura) => {
+  const ids = (factura?.ordenes_compra || []).map((o) => o.id).sort((a, b) => a - b);
+  if (ids.length) return ids;
+  return factura?.orden_compra_id ? [factura.orden_compra_id] : [];
+};
+
 const Facturas = ({ user }) => {
   const [ordenes, setOrdenes] = useState([]);
   const [facturas, setFacturas] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [form, setForm] = useState({
-    orden_compra_id: '',
-    proveedor: '',
-    descripcion: '',
-    solicitado_por: '',
-    fecha: new Date().toISOString().slice(0, 10),
-    numero_factura: '',
-    condicion_pago: '',
-    monto_total: '',
-    moneda: 'PESOS',
-    tipo_iva: 'FINAL',
-  });
+  const [busquedaOrden, setBusquedaOrden] = useState('');
+  const [form, setForm] = useState(formVacio());
 
   const canDelete = (user?.email || '').toLowerCase().trim() === ADMIN_DELETE_EMAIL;
 
@@ -41,9 +53,24 @@ const Facturas = ({ user }) => {
     }
   };
 
-  const ordenSeleccionada = useMemo(() => {
-    return ordenes.find((orden) => String(orden.id) === String(form.orden_compra_id));
-  }, [ordenes, form.orden_compra_id]);
+  const ordenesSeleccionadas = useMemo(() => {
+    return form.orden_compra_ids
+      .map((id) => ordenes.find((orden) => orden.id === id))
+      .filter(Boolean);
+  }, [ordenes, form.orden_compra_ids]);
+
+  // Facturas ya cargadas por cada orden (una orden puede tener varias)
+  const facturasPorOrden = useMemo(() => {
+    const mapa = {};
+    facturas.forEach((factura) => {
+      idsOrdenes(factura).forEach((id) => {
+        (mapa[id] = mapa[id] || []).push(factura.numero_factura);
+      });
+    });
+    return mapa;
+  }, [facturas]);
+
+  const nombreProveedor = (orden) => orden?.proveedorNombre || orden?.proveedor || '';
 
   const describirOrden = (orden) => {
     const items = Array.isArray(orden?.items) ? orden.items : [];
@@ -62,28 +89,52 @@ const Facturas = ({ user }) => {
     return orden?.solicitud?.solicitante || orden?.solicitante || orden?.autoriza || '';
   };
 
-  const seleccionarOrden = (id) => {
-    const orden = ordenes.find((item) => String(item.id) === String(id));
-    if (!orden) {
-      setForm({
-        ...form,
-        orden_compra_id: '',
-        proveedor: '',
-        descripcion: '',
-        solicitado_por: '',
-      });
+  // Marca o desmarca una orden y recalcula proveedor, descripción y solicitantes
+  // con todas las órdenes marcadas.
+  const toggleOrden = (orden) => {
+    const ids = form.orden_compra_ids.includes(orden.id)
+      ? form.orden_compra_ids.filter((id) => id !== orden.id)
+      : [...form.orden_compra_ids, orden.id];
+    const marcadas = ids.map((id) => ordenes.find((o) => o.id === id)).filter(Boolean);
+
+    if (!marcadas.length) {
+      setForm({ ...form, orden_compra_ids: [], proveedor: '', descripcion: '', solicitado_por: '' });
       return;
     }
 
+    const varias = marcadas.length > 1;
+    const solicitantes = [...new Set(
+      marcadas.flatMap((o) => obtenerSolicitante(o).split(', ')).filter(Boolean)
+    )];
+    const primera = marcadas[0];
+
     setForm({
       ...form,
-      orden_compra_id: id,
-      proveedor: orden.proveedorNombre || orden.proveedor || '',
-      descripcion: describirOrden(orden),
-      solicitado_por: obtenerSolicitante(orden),
-      condicion_pago: orden.condicionPago || orden.formaPago || form.condicion_pago,
+      orden_compra_ids: ids,
+      proveedor: nombreProveedor(primera),
+      descripcion: marcadas
+        .map((o) => (varias ? `${refOrden(o.id)}: ${describirOrden(o)}` : describirOrden(o)))
+        .join('\n'),
+      solicitado_por: solicitantes.join(', '),
+      condicion_pago: primera.condicionPago || primera.formaPago || form.condicion_pago,
     });
   };
+
+  const ordenesFiltradas = useMemo(() => {
+    const texto = busquedaOrden.trim().toLowerCase();
+    if (!texto) return ordenes;
+    return ordenes.filter((orden) =>
+      [refOrden(orden.id), String(orden.id), nombreProveedor(orden), obtenerSolicitante(orden)]
+        .join(' ')
+        .toLowerCase()
+        .includes(texto)
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ordenes, busquedaOrden]);
+
+  const proveedoresMezclados = new Set(
+    ordenesSeleccionadas.map((o) => nombreProveedor(o).trim().toLowerCase())
+  ).size > 1;
 
   const enviar = async (e) => {
     e.preventDefault();
@@ -91,27 +142,16 @@ const Facturas = ({ user }) => {
     try {
       const payload = {
         ...form,
-        orden_compra_id: form.orden_compra_id ? Number(form.orden_compra_id) : null,
         monto_total: Number(form.monto_total),
       };
 
       await api.post('/api/facturas', payload);
       alert('Factura registrada con exito.');
-      setForm({
-        orden_compra_id: '',
-        proveedor: '',
-        descripcion: '',
-        solicitado_por: '',
-        fecha: new Date().toISOString().slice(0, 10),
-        numero_factura: '',
-        condicion_pago: '',
-        monto_total: '',
-        moneda: 'PESOS',
-        tipo_iva: 'FINAL',
-      });
+      setForm(formVacio());
+      setBusquedaOrden('');
       cargarDatos();
     } catch (err) {
-      alert('Error: ' + err.message);
+      alert('Error: ' + (err.response?.data?.message || err.message));
     } finally {
       setLoading(false);
     }
@@ -142,8 +182,9 @@ const Facturas = ({ user }) => {
   };
 
   const numeroOrden = (factura) => {
-    if (!factura.orden_compra_id) return 'S/D';
-    return `OC-${String(factura.orden_compra_id).padStart(4, '0')}`;
+    const ids = idsOrdenes(factura);
+    if (!ids.length) return 'S/D';
+    return ids.map(refOrden).join(', ');
   };
 
   return (
@@ -153,15 +194,48 @@ const Facturas = ({ user }) => {
 
         <form onSubmit={enviar} style={styles.form}>
           <div style={styles.full}>
-            <label style={styles.label}>Orden de compra</label>
-            <select style={styles.input} value={form.orden_compra_id} onChange={(e) => seleccionarOrden(e.target.value)}>
-              <option value="">Seleccionar orden...</option>
-              {ordenes.map((orden) => (
-                <option key={orden.id} value={orden.id}>
-                  OC-{String(orden.id).padStart(4, '0')} | {orden.proveedorNombre || orden.proveedor} | {obtenerSolicitante(orden) || 'Sin solicitante'}
-                </option>
-              ))}
-            </select>
+            <label style={styles.label}>Ordenes de compra</label>
+            <p style={styles.ayuda}>
+              Podés marcar varias órdenes del mismo proveedor si la factura las cubre a todas. Una orden puede tener varias facturas.
+            </p>
+            <input
+              style={{ ...styles.input, marginBottom: '8px' }}
+              placeholder="Buscar por número de OC, proveedor o solicitante..."
+              value={busquedaOrden}
+              onChange={(e) => setBusquedaOrden(e.target.value)}
+            />
+            <div style={styles.listaOrdenes}>
+              {ordenesFiltradas.length === 0 && (
+                <div style={styles.sinOrdenes}>No hay órdenes que coincidan.</div>
+              )}
+              {ordenesFiltradas.map((orden) => {
+                const marcada = form.orden_compra_ids.includes(orden.id);
+                const yaFacturada = facturasPorOrden[orden.id];
+                return (
+                  <label key={orden.id} style={{ ...styles.filaOrden, ...(marcada ? styles.filaOrdenMarcada : {}) }}>
+                    <input type="checkbox" checked={marcada} onChange={() => toggleOrden(orden)} />
+                    <strong>{refOrden(orden.id)}</strong>
+                    <span>{nombreProveedor(orden)}</span>
+                    <span style={{ color: '#64748b' }}>{obtenerSolicitante(orden) || 'Sin solicitante'}</span>
+                    {yaFacturada && (
+                      <span style={styles.badgeFacturada} title="Facturas ya cargadas para esta orden">
+                        FC: {yaFacturada.join(', ')}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+            <div style={styles.resumenOrdenes}>
+              {form.orden_compra_ids.length
+                ? `Seleccionadas: ${ordenesSeleccionadas.map((o) => refOrden(o.id)).join(', ')}`
+                : 'Sin orden de compra'}
+            </div>
+            {proveedoresMezclados && (
+              <div style={styles.alerta}>
+                Atención: las órdenes marcadas son de proveedores distintos.
+              </div>
+            )}
           </div>
 
           <div>
@@ -208,9 +282,9 @@ const Facturas = ({ user }) => {
             </select>
           </div>
 
-          {ordenSeleccionada && (
+          {ordenesSeleccionadas.length > 0 && (
             <div style={styles.infoBox}>
-              Datos tomados de OC-{String(ordenSeleccionada.id).padStart(4, '0')}: proveedor, descripcion y solicitante.
+              Datos tomados de {ordenesSeleccionadas.map((o) => refOrden(o.id)).join(', ')}: proveedor, descripcion y solicitante.
             </div>
           )}
 
@@ -272,6 +346,14 @@ const styles = {
   label: { display: 'block', fontSize: '11px', fontWeight: '800', color: '#475569', textTransform: 'uppercase', marginBottom: '6px' },
   input: { width: '100%', padding: '11px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box', background: 'white' },
   textarea: { width: '100%', minHeight: '72px', padding: '11px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box', resize: 'vertical' },
+  ayuda: { margin: '0 0 8px', fontSize: '12px', color: '#64748b' },
+  listaOrdenes: { maxHeight: '240px', overflowY: 'auto', background: 'white', borderRadius: '8px', border: '1px solid #cbd5e1' },
+  filaOrden: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '9px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '13px', cursor: 'pointer' },
+  filaOrdenMarcada: { background: '#e0f2fe' },
+  badgeFacturada: { marginLeft: 'auto', background: '#fef3c7', color: '#92400e', borderRadius: '6px', padding: '2px 8px', fontSize: '11px', fontWeight: '700' },
+  sinOrdenes: { padding: '14px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' },
+  resumenOrdenes: { marginTop: '8px', fontSize: '12px', fontWeight: '700', color: '#0369a1' },
+  alerta: { marginTop: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '8px 12px', borderRadius: '8px', fontSize: '12px', fontWeight: '700' },
   infoBox: { gridColumn: '1 / -1', background: '#e0f2fe', border: '1px solid #bae6fd', color: '#075985', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: '600' },
   btnSubmit: { gridColumn: '1 / -1', background: '#0f172a', color: 'white', border: 'none', padding: '13px', borderRadius: '8px', cursor: 'pointer', fontWeight: '800', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' },
   tableWrap: { overflowX: 'auto' },
