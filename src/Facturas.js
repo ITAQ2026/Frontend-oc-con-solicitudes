@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import api from './api';
-import { FileText, Loader2, Save, Trash2 } from 'lucide-react';
+import { Eye, FileText, Loader2, Save, Trash2 } from 'lucide-react';
+import FechaEditable from './FechaEditable';
+import DetalleFactura from './DetalleFactura';
 
 const ADMIN_DELETE_EMAIL = 'admin@sistema.com';
 
@@ -32,6 +34,7 @@ const Facturas = ({ user }) => {
   const [loading, setLoading] = useState(false);
   const [busquedaOrden, setBusquedaOrden] = useState('');
   const [form, setForm] = useState(formVacio());
+  const [detalle, setDetalle] = useState(null);
 
   const canDelete = (user?.email || '').toLowerCase().trim() === ADMIN_DELETE_EMAIL;
 
@@ -175,12 +178,6 @@ const Facturas = ({ user }) => {
     return `${simbolo} ${Number(factura.monto_total || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
   };
 
-  const formatoFecha = (factura) => {
-    // La fecha viaja como calendario puro (sin hora); forzamos a leerla en UTC
-    // para que no se corra un dia por la zona horaria del navegador.
-    return new Date(factura.fecha).toLocaleDateString('es-AR', { timeZone: 'UTC' });
-  };
-
   const numeroOrden = (factura) => {
     const ids = idsOrdenes(factura);
     if (!ids.length) return 'S/D';
@@ -306,20 +303,34 @@ const Facturas = ({ user }) => {
                 <th style={styles.th}>Factura</th>
                 <th style={styles.th}>Orden de compra</th>
                 <th style={styles.th}>Total</th>
+                <th style={{ ...styles.th, textAlign: 'right' }}>Detalle</th>
                 {canDelete && <th style={{ ...styles.th, textAlign: 'right' }}>Borrar</th>}
               </tr>
             </thead>
             <tbody>
               {facturas.length === 0 ? (
-                <tr><td colSpan={canDelete ? 7 : 6} style={styles.empty}>No hay facturas cargadas.</td></tr>
+                <tr><td colSpan={canDelete ? 8 : 7} style={styles.empty}>No hay facturas cargadas.</td></tr>
               ) : facturas.map((factura) => (
                 <tr key={factura.id}>
-                  <td style={styles.td}>{formatoFecha(factura)}</td>
+                  <td style={styles.td}>
+                    {/* La fecha es de calendario (sin hora): se lee en UTC para que no se corra un día */}
+                    <FechaEditable
+                      valor={factura.fecha}
+                      soloDia
+                      editable={!!user?.puede_modificar_fechas}
+                      onGuardar={async (fecha) => { await api.patch(`/api/facturas/${factura.id}/fecha`, { fecha }); cargarDatos(); }}
+                    />
+                  </td>
                   <td style={styles.td}>{factura.proveedor}</td>
                   <td style={styles.td}>{factura.solicitado_por || 'S/D'}</td>
                   <td style={styles.td}>{factura.numero_factura}</td>
                   <td style={styles.td}>{numeroOrden(factura)}</td>
                   <td style={styles.td}>{formatoMoneda(factura)}</td>
+                  <td style={{ ...styles.td, textAlign: 'right' }}>
+                    <button style={styles.btnDetalle} onClick={() => setDetalle(factura)} title="Ver detalle de la factura">
+                      <Eye size={16} />
+                    </button>
+                  </td>
                   {canDelete && (
                     <td style={{ ...styles.td, textAlign: 'right' }}>
                       <button style={styles.btnDelete} onClick={() => eliminar(factura)} title="Borrar factura">
@@ -333,6 +344,16 @@ const Facturas = ({ user }) => {
           </table>
         </div>
       </div>
+
+      {detalle && (
+        <DetalleFactura
+          factura={facturas.find((f) => f.id === detalle.id) || detalle}
+          ordenes={ordenes}
+          facturas={facturas}
+          idsOrdenes={idsOrdenes}
+          onCerrar={() => setDetalle(null)}
+        />
+      )}
     </div>
   );
 };
@@ -361,6 +382,7 @@ const styles = {
   th: { textAlign: 'left', padding: '12px', borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '12px', textTransform: 'uppercase' },
   td: { padding: '12px', borderBottom: '1px solid #f1f5f9', fontSize: '14px', color: '#1e293b' },
   empty: { padding: '24px', textAlign: 'center', color: '#94a3b8' },
+  btnDetalle: { background: '#e0f2fe', color: '#0369a1', border: 'none', borderRadius: '8px', padding: '8px', cursor: 'pointer' },
   btnDelete: { background: '#fee2e2', color: '#dc2626', border: 'none', borderRadius: '8px', padding: '8px', cursor: 'pointer' },
 };
 

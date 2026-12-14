@@ -1,8 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import api from './api';
-import { UserPlus, Trash2, MapPin, Search, Loader2, Phone, Mail } from 'lucide-react';
+import { UserPlus, Trash2, MapPin, Search, Loader2, Phone, Mail, Pencil } from 'lucide-react';
 
-const GestionProveedores = () => {
+const VACIO = {
+  nombre: '', cuit: '', email: '', telefono: '',
+  direccion: '', localidad: '', provincia: '', codigoPostal: ''
+};
+
+const GestionProveedores = ({ user }) => {
+  // Solo la cuenta de IT puede modificar un proveedor ya cargado
+  const puedeEditar = !!user?.puede_editar_proveedores;
+  const [editandoId, setEditandoId] = useState(null);
   const [proveedores, setProveedores] = useState([]);
   const [busqueda, setBusqueda] = useState('');
   const [cargando, setCargando] = useState(false);
@@ -55,8 +63,41 @@ const GestionProveedores = () => {
     }
   };
 
+  const empezarEdicion = (p) => {
+    setEditandoId(p.id);
+    setNuevoProveedor(Object.fromEntries(Object.keys(VACIO).map((k) => [k, p[k] || ''])));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const cancelarEdicion = () => {
+    setEditandoId(null);
+    setNuevoProveedor(VACIO);
+  };
+
+  const guardarEdicion = async () => {
+    if (!nuevoProveedor.nombre.trim()) return alert("⚠️ El nombre es obligatorio");
+    // Los campos vacíos se guardan como vacíos (null) en la base
+    const payload = Object.fromEntries(Object.entries({
+      ...nuevoProveedor,
+      nombre: nuevoProveedor.nombre.trim().toUpperCase(),
+      direccion: nuevoProveedor.direccion.trim().toUpperCase(),
+      localidad: nuevoProveedor.localidad.trim().toUpperCase(),
+      provincia: nuevoProveedor.provincia.trim().toUpperCase(),
+    }).map(([k, v]) => [k, String(v).trim() || null]));
+    try {
+      await api.patch(`/api/proveedores/${editandoId}`, payload);
+      cancelarEdicion();
+      alert("✅ Proveedor actualizado");
+      cargarProveedores();
+    } catch (err) {
+      const m = err.response?.data?.message;
+      alert(`❌ Error al guardar: ${Array.isArray(m) ? m.join(', ') : m || err.message}`);
+    }
+  };
+
   const agregarProveedor = async (e) => {
     e.preventDefault();
+    if (editandoId) return guardarEdicion();
     if (!nuevoProveedor.nombre || !nuevoProveedor.cuit) {
       return alert("⚠️ El nombre y el CUIT son obligatorios");
     }
@@ -106,8 +147,8 @@ const GestionProveedores = () => {
         <div style={styles.header}>
           <div style={styles.iconBox}><UserPlus size={22} color="white" /></div>
           <div>
-            <h2 style={styles.title}>Gestión de Proveedores</h2>
-            <p style={styles.subtitle}>Alta completa de proveedores comerciales</p>
+            <h2 style={styles.title}>{editandoId ? 'Modificar Proveedor' : 'Gestión de Proveedores'}</h2>
+            <p style={styles.subtitle}>{editandoId ? `Editando: ${proveedores.find(p => p.id === editandoId)?.nombre || ''}` : 'Alta completa de proveedores comerciales'}</p>
           </div>
         </div>
 
@@ -145,7 +186,19 @@ const GestionProveedores = () => {
             <input style={styles.input} name="provincia" value={nuevoProveedor.provincia} onChange={manejarCambio} />
           </div>
 
-          <button type="submit" style={styles.btnPrimary}>GUARDAR PROVEEDOR</button>
+          <div>
+            <label style={styles.label}>Código postal</label>
+            <input style={styles.input} name="codigoPostal" value={nuevoProveedor.codigoPostal} onChange={manejarCambio} />
+          </div>
+
+          {editandoId ? (
+            <div style={{ gridColumn: 'span 2', display: 'flex', gap: '10px' }}>
+              <button type="submit" style={{ ...styles.btnPrimary, flex: 1, background: '#2563eb' }}>GUARDAR CAMBIOS</button>
+              <button type="button" onClick={cancelarEdicion} style={{ ...styles.btnPrimary, flex: 1, background: '#94a3b8' }}>CANCELAR</button>
+            </div>
+          ) : (
+            <button type="submit" style={styles.btnPrimary}>GUARDAR PROVEEDOR</button>
+          )}
         </form>
       </div>
 
@@ -191,7 +244,12 @@ const GestionProveedores = () => {
                       <div style={{fontSize: '11px', color: '#64748b'}}><Mail size={12} style={{marginRight: 4}}/>{p.email || '-'}</div>
                     </td>
                     <td style={{...styles.td, textAlign: 'center'}}>
-                      <button onClick={() => eliminarProveedor(p.id)} style={styles.btnDelete}><Trash2 size={16} /></button>
+                      <div style={styles.acciones}>
+                        {puedeEditar && (
+                          <button onClick={() => empezarEdicion(p)} style={styles.btnEdit} title="Modificar proveedor"><Pencil size={16} /></button>
+                        )}
+                        <button onClick={() => eliminarProveedor(p.id)} style={styles.btnDelete} title="Eliminar proveedor"><Trash2 size={16} /></button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -227,7 +285,9 @@ const styles = {
   td: { padding: '12px 15px', fontSize: '14px' },
   pNombre: { fontWeight: '600', color: '#1e293b' },
   pCuit: { color: '#3b82f6', fontSize: '12px', fontWeight: '500' },
-  btnDelete: { background: '#fff1f2', border: 'none', color: '#e11d48', cursor: 'pointer', padding: '8px', borderRadius: '6px' },
+  btnEdit: { background: '#eff6ff', border: 'none', color: '#2563eb', cursor: 'pointer', padding: '8px', borderRadius: '6px', display: 'inline-flex' },
+  acciones: { display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', flexWrap: 'nowrap' },
+  btnDelete: { background: '#fff1f2', border: 'none', color: '#e11d48', cursor: 'pointer', padding: '8px', borderRadius: '6px', display: 'inline-flex' },
   emptyState: { textAlign: 'center', padding: '40px', color: '#94a3b8' }
 };
 

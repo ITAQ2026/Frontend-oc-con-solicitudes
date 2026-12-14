@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from './api';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import FechaEditable from './FechaEditable';
 import { Package, Trash2, Plus, Save, Download, ClipboardList, Truck, CreditCard, History, EyeOff } from 'lucide-react';
 
 const OrdenesCompra = ({ user }) => {
@@ -356,6 +357,7 @@ const OrdenesCompra = ({ user }) => {
               Podés marcar varias solicitudes del mismo proveedor para generar una sola orden. Sin marcar ninguna, es compra directa.
               Para comprar una solicitud en distintos proveedores, borrá de esta orden los ítems que vas a comprar en otro lado:
               la solicitud queda en COMPRA PARCIAL con lo pendiente, lista para la próxima orden.
+              La compra directa es de hasta $200.000 con IVA; por encima se arma un cuadro comparativo en Comparativos.
             </p>
             <div style={styles.listaSolicitudes}>
               {solicitudesAprobadas.length === 0 && (
@@ -363,13 +365,19 @@ const OrdenesCompra = ({ user }) => {
               )}
               {solicitudesAprobadas.map(s => {
                 const marcada = form.solicitudIds.includes(s.id);
+                // Estimadas en más de $200.000, programadas o en un comparativo en curso:
+                // se compran desde Comparativos, no con una orden directa
+                const bloqueada = (s.requiere_comparativo || !!s.comparativo_en_curso) && !marcada;
                 return (
-                  <label key={s.id} style={{ ...styles.filaSolicitud, ...(marcada ? styles.filaSolicitudMarcada : {}) }}>
-                    <input type="checkbox" checked={marcada} onChange={() => toggleSolicitud(s)} />
+                  <label key={s.id} style={{ ...styles.filaSolicitud, ...(marcada ? styles.filaSolicitudMarcada : {}), ...(bloqueada ? { opacity: 0.55, cursor: 'not-allowed' } : {}) }}>
+                    <input type="checkbox" checked={marcada} disabled={bloqueada} onChange={() => toggleSolicitud(s)} />
                     <strong>SC-{s.id}</strong>
                     <span>{s.solicitante}</span>
                     <span style={{ color: '#64748b' }}>{s.area}</span>
                     {s.estado === 'COMPRA PARCIAL' && <span style={styles.badgeParcial}>COMPRA PARCIAL</span>}
+                    {s.comparativo_en_curso
+                      ? <span style={styles.badgeParcial}>En comparativo CC-{String(s.comparativo_en_curso).padStart(4, '0')}</span>
+                      : s.requiere_comparativo && <span style={styles.badgeParcial}>Requiere comparativo ({s.es_programada ? 'programada' : s.monto_estimado})</span>}
                     {s.ordenes?.length > 0 && (
                       <span style={styles.yaEnOrdenes}>
                         Ya en {s.ordenes.map(o => `OC-${String(o.id).padStart(4, '0')} (${o.proveedor})`).join(', ')}
@@ -477,7 +485,13 @@ const OrdenesCompra = ({ user }) => {
               <tr key={oc.id} style={{borderBottom: '1px solid #f1f5f9', fontSize: '14px'}}>
                 <td style={{padding: '12px', fontWeight: 'bold'}}>OC-{String(oc.id).padStart(4, '0')}</td>
                 <td style={{padding: '12px'}}>{refsSolicitudes(oc).length ? <span style={{color: '#0369a1', fontWeight: '600'}}>{refsSolicitudes(oc).join(', ')}</span> : <span style={{color: '#94a3b8'}}>Directa</span>}</td>
-                <td style={{padding: '12px'}}>{new Date(oc.createdAt || oc.fecha).toLocaleDateString()}</td>
+                <td style={{padding: '12px'}}>
+                  <FechaEditable
+                    valor={oc.createdAt || oc.fecha}
+                    editable={!!user?.puede_modificar_fechas}
+                    onGuardar={async (fecha) => { await api.patch(`/api/ordenes-compra/${oc.id}/fecha`, { fecha }); cargarDatos(); }}
+                  />
+                </td>
                 <td style={{padding: '12px'}}>{oc.proveedorNombre || oc.proveedor}</td>
                 <td style={{padding: '12px'}}>{oc.creado_por_nombre || 'S/D'}</td>
                 <td style={{padding: '12px', fontSize: '12px'}}>

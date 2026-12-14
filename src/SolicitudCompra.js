@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from './api'; 
-import { 
-  Send, Clock, CheckCircle, XCircle, FileText, Plus, 
+import {
+  Send, Clock, CheckCircle, XCircle, FileText, Plus,
   Trash2, Building2, Search, DollarSign, ChevronDown, ChevronUp, Link, Image, X
 } from 'lucide-react';
+import { HistorialDecisiones, colorEstado } from './CuadroComparativo';
 
 const SolicitudCompra = ({ user }) => {
   const [solicitudes, setSolicitudes] = useState([]);
@@ -22,8 +23,23 @@ const SolicitudCompra = ({ user }) => {
     urgencia: 'MEDIA',
     monto_estimado: 'Hasta 200.000',
     link_referencia: '',
-    imagen_referencia: ''
+    imagen_referencia: '',
+    es_programada: false
   });
+
+  // Historial de decisiones (factibilidad del Directorio) por solicitud
+  const [historiales, setHistoriales] = useState({});
+  const puedeVerHistorial = user?.rol === 'admin' || user?.es_coordinador_compras || user?.es_directorio;
+
+  const expandir = (s) => {
+    const nuevo = expandidaId === s.id ? null : s.id;
+    setExpandidaId(nuevo);
+    if (nuevo && puedeVerHistorial && historiales[s.id] === undefined) {
+      api.get(`/api/aprobaciones/historial/solicitud/${s.id}`)
+        .then((res) => setHistoriales((h) => ({ ...h, [s.id]: res.data || [] })))
+        .catch(() => setHistoriales((h) => ({ ...h, [s.id]: [] })));
+    }
+  };
 
   const departamentos = [
     "Calidad", "I+D", "Comercial", "Proyectos", "Mantenimiento", 
@@ -99,7 +115,7 @@ const SolicitudCompra = ({ user }) => {
       await api.post('/api/solicitudes', payload);
       alert("✅ Solicitud enviada correctamente");
       setItems([{ producto: '', cantidad: 1 }]);
-      setNuevaSolicitud({ ...nuevaSolicitud, area: '', justificacion: '', link_referencia: '', imagen_referencia: '' });
+      setNuevaSolicitud({ ...nuevaSolicitud, area: '', justificacion: '', link_referencia: '', imagen_referencia: '', es_programada: false });
       cargarSolicitudes();
     } catch (err) {
       const msg = err.response?.data?.message || "Error al procesar la solicitud";
@@ -111,10 +127,14 @@ const SolicitudCompra = ({ user }) => {
 
   const cambiarEstado = async (id, nuevoEstado) => {
     try {
-      await api.patch(`/api/solicitudes/${id}/estado`, { estado: nuevoEstado });
+      const res = await api.patch(`/api/solicitudes/${id}/estado`, { estado: nuevoEstado });
+      if (res.data?.estado === 'FACTIBILIDAD DIRECTORIO') {
+        alert(`SC-${id} supera $1.000.000: se envió a factibilidad del Directorio y se les avisó por mail.`);
+      }
+      setHistoriales((h) => ({ ...h, [id]: undefined }));
       cargarSolicitudes();
     } catch (err) {
-      alert("Error al actualizar el estado");
+      alert("Error al actualizar el estado: " + (err.response?.data?.message || err.message));
     }
   };
 
@@ -167,6 +187,18 @@ const SolicitudCompra = ({ user }) => {
                 </select>
               </div>
             </div>
+
+            <label style={styles.checkProgramada}>
+              <input type="checkbox" checked={nuevaSolicitud.es_programada} onChange={(e) => setNuevaSolicitud({...nuevaSolicitud, es_programada: e.target.checked})} />
+              Compra programada (se aprueba por el Directorio con cuadro comparativo)
+            </label>
+            {nuevaSolicitud.monto_estimado !== 'Hasta 200.000' && (
+              <div style={styles.avisoMonto}>
+                {nuevaSolicitud.monto_estimado === 'Mas de 1.000.000' && !nuevaSolicitud.es_programada
+                  ? 'Más de $1.000.000: requiere el OK de factibilidad del Directorio y luego un cuadro comparativo con 3 presupuestos.'
+                  : 'Más de $200.000: se compra con un cuadro comparativo de al menos 2 presupuestos.'}
+              </div>
+            )}
 
             <div style={{marginTop: '20px'}}>
               <label style={styles.label}>Detalle de Insumos:</label>
@@ -246,6 +278,8 @@ const SolicitudCompra = ({ user }) => {
                 <option value="En Revisión">En revisión</option>
                 <option value="Aprobado">Aprobado</option>
                 <option value="Rechazado">Rechazado</option>
+                <option value="FACTIBILIDAD DIRECTORIO">Factibilidad Directorio</option>
+                <option value="OBSERVADO">Observado</option>
                 <option value="COMPRA PARCIAL">Compra parcial</option>
                 <option value="COMPRADO">Comprado</option>
               </select>
@@ -271,7 +305,7 @@ const SolicitudCompra = ({ user }) => {
                 <React.Fragment key={s.id}>
                   {/* FILA PRINCIPAL - CLICABLE */}
                   <tr 
-                    onClick={() => setExpandidaId(expandidaId === s.id ? null : s.id)}
+                    onClick={() => expandir(s)}
                     style={{
                       ...styles.trBody, 
                       cursor: 'pointer',
@@ -297,13 +331,22 @@ const SolicitudCompra = ({ user }) => {
                     </td>
                     <td style={styles.td}>
                       <DollarSign size={12} style={{display:'inline'}}/> {s.monto_estimado}
+                      {s.es_programada && <div style={styles.badgeProgramada}>Programada</div>}
                     </td>
                     <td style={styles.td}><span style={styles.urgenciaLabel(s.urgencia)}>{s.urgencia}</span></td>
                     <td style={styles.td}><span style={styles.badgeEstado(s.estado)}>{s.estado}</span></td>
                     {user.rol === 'admin' && (
                       <td style={{...styles.td, textAlign: 'center'}} onClick={(e) => e.stopPropagation()}>
                         <div style={styles.actions}>
-                          <button onClick={() => cambiarEstado(s.id, 'Aprobado')} style={styles.btnApprove} title="Aprobar"><CheckCircle size={22}/></button>
+                          {s.estado !== 'FACTIBILIDAD DIRECTORIO' && (
+                            <button
+                              onClick={() => cambiarEstado(s.id, 'Aprobado')}
+                              style={styles.btnApprove}
+                              title={s.estado === 'OBSERVADO' ? 'Reenviar a factibilidad del Directorio' : s.monto_estimado === 'Mas de 1.000.000' && !s.es_programada ? 'Aprobar y enviar a factibilidad del Directorio' : 'Aprobar'}
+                            >
+                              <CheckCircle size={22}/>
+                            </button>
+                          )}
                           <button onClick={() => cambiarEstado(s.id, 'Rechazado')} style={styles.btnReject} title="Rechazar"><XCircle size={22}/></button>
                         </div>
                       </td>
@@ -315,6 +358,12 @@ const SolicitudCompra = ({ user }) => {
                     <tr style={{backgroundColor: '#f8fafc'}} onClick={() => setExpandidaId(null)}>
                       <td colSpan={user.rol === 'admin' ? 7 : 6} style={{padding: '0 20px 20px 20px', borderBottom: '1px solid #e2e8f0'}}>
                         <div style={styles.expandedContent}>
+                          {s.observacion_aprobacion && ['OBSERVADO', 'Rechazado'].includes(s.estado) && (
+                            <div style={styles.avisoMonto}>
+                              <strong>{s.estado === 'OBSERVADO' ? 'Observación del Directorio:' : 'Motivo del rechazo:'}</strong> {s.observacion_aprobacion}
+                              {s.estado === 'OBSERVADO' && user.rol === 'admin' && <div>Corregí con el solicitante y reenviala con el botón de aprobar.</div>}
+                            </div>
+                          )}
                           <div style={{marginBottom: '15px'}}>
                             <h4 style={styles.detailLabel}>Justificación Detallada:</h4>
                             <p style={styles.detailText}>{s.justificacion || "Sin justificación cargada."}</p>
@@ -347,6 +396,12 @@ const SolicitudCompra = ({ user }) => {
                             <div style={{marginTop: '15px'}}>
                               <h4 style={styles.detailLabel}>Imagen / Foto:</h4>
                               <img src={s.imagen_referencia} alt="Referencia de solicitud" style={styles.detailImage} />
+                            </div>
+                          )}
+
+                          {historiales[s.id]?.length > 0 && (
+                            <div style={{marginTop: '15px'}} onClick={(e) => e.stopPropagation()}>
+                              <HistorialDecisiones historial={historiales[s.id]} />
                             </div>
                           )}
                         </div>
@@ -396,11 +451,17 @@ const styles = {
   th: { textAlign: 'left', padding: '12px', fontSize: '11px', color: '#64748b', textTransform: 'uppercase' },
   trBody: { borderBottom: '1px solid #f1f5f9', transition: 'background-color 0.2s' },
   td: { padding: '12px', fontSize: '13px' },
-  badgeEstado: (e) => ({ 
-    padding: '4px 10px', borderRadius: '12px', fontSize: '10px', fontWeight: '700', 
-    background: e === 'Aprobado' ? '#dcfce7' : e === 'Rechazado' ? '#fee2e2' : e === 'COMPRADO' ? '#e0f2fe' : e === 'COMPRA PARCIAL' ? '#ffedd5' : '#fef3c7',
-    color: e === 'Aprobado' ? '#166534' : e === 'Rechazado' ? '#991b1b' : e === 'COMPRADO' ? '#0369a1' : e === 'COMPRA PARCIAL' ? '#9a3412' : '#92400e'
+  badgeEstado: (e) => ({
+    ...colorEstado(e),
+    fontSize: '10px', fontWeight: '700',
+    ...(e === 'COMPRADO' ? { background: '#e0f2fe', color: '#0369a1' } : {}),
+    ...(e === 'COMPRA PARCIAL' ? { background: '#ffedd5', color: '#9a3412' } : {}),
+    ...(e === 'En Revisión' ? { background: '#fef3c7', color: '#92400e' } : {}),
+    ...(e === 'FACTIBILIDAD DIRECTORIO' ? { background: '#ede9fe', color: '#5b21b6' } : {})
   }),
+  checkProgramada: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '14px', fontSize: '13px', fontWeight: '700', color: '#334155' },
+  avisoMonto: { marginTop: '10px', marginBottom: '10px', background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: '8px', padding: '10px 12px', fontSize: '13px' },
+  badgeProgramada: { display: 'inline-block', marginTop: '4px', background: '#ede9fe', color: '#5b21b6', borderRadius: '6px', padding: '1px 6px', fontSize: '10px', fontWeight: '800' },
   urgenciaLabel: (u) => ({ fontSize: '11px', fontWeight: '700', color: u === 'ALTA' ? '#dc2626' : '#64748b' }),
   actions: { display: 'flex', gap: '12px', justifyContent: 'center' },
   btnApprove: { background: 'none', border: 'none', color: '#16a34a', cursor: 'pointer', padding: 0 },

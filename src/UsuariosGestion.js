@@ -25,9 +25,33 @@ const UsuariosGestion = () => {
     }
   };
 
-  useEffect(() => { 
-    cargarUsuarios(); 
+  useEffect(() => {
+    cargarUsuarios();
+    api.get('/api/aprobaciones/configuracion')
+      .then((res) => setReglaDirectorio(res.data?.regla_directorio || 'MAYORIA'))
+      .catch(() => {});
   }, []);
+
+  // --- Permisos de aprobación de compras ---
+  const [reglaDirectorio, setReglaDirectorio] = useState('MAYORIA');
+
+  const cambiarPermiso = async (u, campo) => {
+    try {
+      await api.patch(`/api/usuarios/${u.id}`, { [campo]: !u[campo] });
+      setUsuarios((lista) => lista.map((x) => (x.id === u.id ? { ...x, [campo]: !u[campo] } : x)));
+    } catch (err) {
+      alert(`❌ ${err.response?.data?.message || 'No se pudo cambiar el permiso'}`);
+    }
+  };
+
+  const cambiarRegla = async (regla) => {
+    try {
+      await api.patch('/api/aprobaciones/configuracion', { regla_directorio: regla });
+      setReglaDirectorio(regla);
+    } catch (err) {
+      alert(`❌ ${err.response?.data?.message || 'No se pudo cambiar la regla'}`);
+    }
+  };
 
   /**
    * Maneja el envío del formulario para crear un nuevo usuario
@@ -145,12 +169,13 @@ const UsuariosGestion = () => {
                 <tr style={styles.trHeader}>
                   <th style={styles.th}>Identidad</th>
                   <th style={styles.th}>Permisos</th>
+                  <th style={styles.th}>Aprueba compras</th>
                   <th style={{ ...styles.th, textAlign: 'right' }}>Gestión</th>
                 </tr>
               </thead>
               <tbody>
                 {cargando ? (
-                  <tr><td colSpan="3" style={styles.empty}><Loader2 className="animate-spin" /> Cargando...</td></tr>
+                  <tr><td colSpan="4" style={styles.empty}><Loader2 className="animate-spin" /> Cargando...</td></tr>
                 ) : usuarios.map(u => (
                   <tr key={u.id} style={styles.tr}>
                     <td style={styles.td}>
@@ -161,6 +186,16 @@ const UsuariosGestion = () => {
                       <span style={u.rol === 'admin' ? styles.badgeAdmin : styles.badgeUser}>
                         {u.rol === 'admin' ? <Shield size={10} /> : null} {u.rol.toUpperCase()}
                       </span>
+                    </td>
+                    <td style={styles.td}>
+                      <label style={styles.checkPermiso}>
+                        <input type="checkbox" checked={!!u.es_coordinador_compras} onChange={() => cambiarPermiso(u, 'es_coordinador_compras')} />
+                        Coordinador
+                      </label>
+                      <label style={styles.checkPermiso}>
+                        <input type="checkbox" checked={!!u.es_directorio} onChange={() => cambiarPermiso(u, 'es_directorio')} />
+                        Directorio
+                      </label>
                     </td>
                     <td style={{ ...styles.td, textAlign: 'right' }}>
                       <button 
@@ -175,10 +210,23 @@ const UsuariosGestion = () => {
                   </tr>
                 ))}
                 {!cargando && usuarios.length === 0 && (
-                  <tr><td colSpan="3" style={styles.empty}>No hay otros usuarios registrados.</td></tr>
+                  <tr><td colSpan="4" style={styles.empty}>No hay otros usuarios registrados.</td></tr>
                 )}
               </tbody>
             </table>
+          </div>
+          <div style={styles.reglaBox}>
+            <div style={{ fontWeight: '800', fontSize: '13px' }}>Aprobación de compras</div>
+            <div style={{ fontSize: '12px', color: '#64748b', margin: '4px 0 8px' }}>
+              Coordinador: aprueba comparativos de $200.001 a $1.000.000 (alcanza con uno).
+              Directorio: factibilidad y comparativos de más de $1.000.000 y compras programadas.
+            </div>
+            <label style={styles.label}>Regla del Directorio</label>
+            <select style={styles.input} value={reglaDirectorio} onChange={(e) => cambiarRegla(e.target.value)}>
+              <option value="UNO">Uno de los integrantes (decide el primero)</option>
+              <option value="MAYORIA">Mayoría de los integrantes</option>
+              <option value="UNANIMIDAD">Unanimidad (todos aprueban)</option>
+            </select>
           </div>
         </div>
       </div>
@@ -263,6 +311,8 @@ const styles = {
   
   badgeAdmin: { display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#fee2e2', color: '#991b1b', padding: '4px 10px', borderRadius: '20px', fontSize: '10px', fontWeight: '900' },
   badgeUser: { display: 'inline-flex', alignItems: 'center', background: '#f0f9ff', color: '#075985', padding: '4px 10px', borderRadius: '20px', fontSize: '10px', fontWeight: '900' },
+  checkPermiso: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '600', whiteSpace: 'nowrap', cursor: 'pointer' },
+  reglaBox: { marginTop: '18px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px' },
   btnDelete: { background: '#fff1f2', border: 'none', color: '#e11d48', cursor: 'pointer', padding: '8px', borderRadius: '8px' },
   empty: { textAlign: 'center', padding: '20px', color: '#94a3b8', fontSize: '14px' }
 };

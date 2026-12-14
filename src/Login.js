@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import api from './api';
 
-const Login = ({ onLogin }) => {
+const Login = ({ onLogin, aviso = '' }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(aviso);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

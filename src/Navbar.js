@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
   FileText, Truck, ShoppingCart, LogOut,
-  Receipt, CreditCard, Users, Shield, Menu, X, ClipboardCheck
+  Receipt, CreditCard, Users, Shield, Menu, X, ClipboardCheck, Scale, Stamp, History
 } from 'lucide-react';
 
 const Navbar = ({ user, onLogout }) => {
@@ -23,6 +23,7 @@ const Navbar = ({ user, onLogout }) => {
   // --- LÓGICA DE PERMISOS (Sincronizada con App.js) ---
   const userRole = (user?.rol || user?.role || '').toLowerCase().trim();
   const isAdmin = userRole === 'admin';
+  const esAprobador = !!(user?.es_coordinador_compras || user?.es_directorio);
 
   const handleLogoutClick = () => {
     onLogout(); // Esto limpia el localStorage en App.js
@@ -82,12 +83,29 @@ const Navbar = ({ user, onLogout }) => {
             <FileText size={18} /> Solicitudes
           </Link>
 
+          {/* APROBADORES (Coordinador de compras / Directorio) */}
+          {esAprobador && (
+            <Link to="/aprobaciones" style={styles.link} onClick={closeMenu}>
+              <Stamp size={18} /> Aprobaciones
+            </Link>
+          )}
+
+          {/* HISTORIAL (solo la cuenta de IT) */}
+          {user?.puede_auditar && (
+            <Link to="/historial" style={styles.link} onClick={closeMenu}>
+              <History size={18} /> Historial
+            </Link>
+          )}
+
           {/* ACCESO ADMINISTRACIÓN */}
           {isAdmin && (
             <>
               {!isMobile && <div style={styles.divider} />}
               <Link to="/proveedores" style={styles.link} onClick={closeMenu}>
                 <Truck size={18} /> Proveedores
+              </Link>
+              <Link to="/comparativos" style={styles.link} onClick={closeMenu}>
+                <Scale size={18} /> Comparativos
               </Link>
               <Link to="/compras" style={styles.link} onClick={closeMenu}>
                 <ShoppingCart size={18} /> Compras
