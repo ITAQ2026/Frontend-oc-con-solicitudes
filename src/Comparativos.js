@@ -248,6 +248,27 @@ const DetalleComparativo = ({ comparativo: c, onVolver, onRecargar }) => {
   const [proveedores, setProveedores] = useState([]);
   const [ocForm, setOcForm] = useState({ autoriza: 'LUCRECIA CAPÓ LLORENTE', direccionDescarga: 'Av Brigadier Gral San Martin 235 - 5900 Villa María - Cba.', formaPago: 'TRANSFERENCIA', retira: '', especificaciones: '' });
   const [trabajando, setTrabajando] = useState(false);
+  // Prioritaria: proveedor elegido por ítem y qué ítems se emiten ahora
+  const [asignacion, setAsignacion] = useState({});
+  const [incluir, setIncluir] = useState({});
+  const porItem = !!c.calculo.por_item;
+  const emitidos = c.items_emitidos || [];
+  const pendientes = c.items.filter((i) => !emitidos.includes(i.id));
+  const ofertasDe = (itemId) => c.calculo.items.find((ci) => ci.id === itemId)?.ofertas || {};
+
+  useEffect(() => {
+    const a = {};
+    const inc = {};
+    c.items.forEach((i) => {
+      const ofertas = c.calculo.items.find((ci) => ci.id === i.id)?.ofertas || {};
+      const mejor = c.calculo.items.find((ci) => ci.id === i.id)?.mejor_presupuesto_id;
+      const primera = Object.keys(ofertas)[0];
+      a[i.id] = mejor ?? (primera ? Number(primera) : null);
+      inc[i.id] = true;
+    });
+    setAsignacion(a);
+    setIncluir(inc);
+  }, [c]);
 
   useEffect(() => {
     setCotizacion(c.cotizacion_usd || '');
@@ -298,9 +319,13 @@ const DetalleComparativo = ({ comparativo: c, onVolver, onRecargar }) => {
   const guardarDatos = () => ejecutar(() => api.patch(`/api/comparativos/${c.id}`, datosEnvio()), 'Datos guardados.');
 
   const enviar = () => {
-    const texto = c.calculo.tramo.instancia === 'NINGUNA'
-      ? 'Ningún presupuesto supera $200.000: queda aprobado el presupuesto sugerido sin pasar por aprobadores. ¿Continuar?'
-      : `Se envía a aprobación de: ${NOMBRE_INSTANCIA[c.calculo.tramo.instancia]}, que elegirá qué presupuesto aprobar. Se les avisa por mail. ¿Continuar?`;
+    const texto = porItem
+      ? (c.calculo.tramo.instancia === 'NINGUNA'
+        ? 'Compra prioritaria que no supera $200.000: queda aprobada sin pasar por aprobadores y podés emitir las órdenes eligiendo el proveedor de cada ítem. ¿Continuar?'
+        : `Compra prioritaria: se envía a aprobación de ${NOMBRE_INSTANCIA[c.calculo.tramo.instancia]}, que aprueba el cuadro completo una sola vez hasta ${pesos(c.calculo.monto_maximo)} (suma del precio más alto de cada ítem). Después emitís las órdenes eligiendo el proveedor de cada ítem. ¿Continuar?`)
+      : c.calculo.tramo.instancia === 'NINGUNA'
+        ? 'Ningún presupuesto supera $200.000: queda aprobado el presupuesto sugerido sin pasar por aprobadores. ¿Continuar?'
+        : `Se envía a aprobación de: ${NOMBRE_INSTANCIA[c.calculo.tramo.instancia]}, que elegirá qué presupuesto aprobar. Se les avisa por mail. ¿Continuar?`;
     if (urgente && !motivoUrgencia.trim()) return alert('Indicá el motivo de la urgencia.');
     const avisoUrgente = urgente && c.calculo.presupuestos_validos < c.calculo.tramo.minimoPresupuestos
       ? `
@@ -316,8 +341,23 @@ COMPRA URGENTE: se envía con ${c.calculo.presupuestos_validos} presupuesto(s) e
   };
 
   const generarOrdenes = () => {
-    if (!window.confirm('Se genera la orden de compra al proveedor del presupuesto aprobado. ¿Continuar?')) return;
-    ejecutar(() => api.post(`/api/comparativos/${c.id}/generar-ordenes`, ocForm),
+    let cuerpo = ocForm;
+    if (porItem) {
+      const asignaciones = pendientes
+        .filter((i) => incluir[i.id] && asignacion[i.id])
+        .map((i) => ({ item_id: i.id, presupuesto_id: Number(asignacion[i.id]) }));
+      if (!asignaciones.length) return alert('Marcá al menos un ítem para emitir y elegí su proveedor.');
+      const porProveedor = {};
+      asignaciones.forEach((a) => {
+        const nombre = c.presupuestos.find((p) => p.id === a.presupuesto_id)?.proveedor || '?';
+        porProveedor[nombre] = (porProveedor[nombre] || 0) + 1;
+      });
+      const resumen = Object.entries(porProveedor).map(([n, k]) => `- ${n}: ${k} ítem${k === 1 ? '' : 's'}`).join('\n');
+      const quedan = pendientes.length - asignaciones.length;
+      if (!window.confirm(`Se genera una orden por proveedor:\n${resumen}${quedan ? `\n\nQuedan ${quedan} ítem(s) para emitir más adelante.` : ''}\n\n¿Continuar?`)) return;
+      cuerpo = { ...ocForm, asignaciones };
+    } else if (!window.confirm('Se genera la orden de compra al proveedor del presupuesto aprobado. ¿Continuar?')) return;
+    ejecutar(() => api.post(`/api/comparativos/${c.id}/generar-ordenes`, cuerpo),
       (res) => `Órdenes generadas: ${res.data.ordenes.map((id) => `OC-${String(id).padStart(4, '0')}`).join(', ')}. Podés descargar los PDF desde Compras.`);
   };
 
@@ -425,7 +465,53 @@ COMPRA URGENTE: se envía con ${c.calculo.presupuestos_validos} presupuesto(s) e
 
       {c.estado === 'APROBADO' && (
         <div style={styles.panelEnvio}>
-          <label style={styles.label}><ShoppingCart size={14} style={{ verticalAlign: 'middle' }} /> Generar orden de compra del presupuesto aprobado</label>
+          <label style={styles.label}><ShoppingCart size={14} style={{ verticalAlign: 'middle' }} /> {porItem ? 'Emitir órdenes por ítem (compra prioritaria)' : 'Generar orden de compra del presupuesto aprobado'}</label>
+          {porItem && (
+            <div style={{ overflowX: 'auto', marginBottom: '10px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                <thead>
+                  <tr>
+                    <th style={styles.thItem}>Emitir</th>
+                    <th style={styles.thItem}>Ítem</th>
+                    <th style={styles.thItem}>Cant.</th>
+                    <th style={styles.thItem}>Proveedor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {c.items.map((i) => {
+                    const yaEmitido = emitidos.includes(i.id);
+                    const ofertas = ofertasDe(i.id);
+                    return (
+                      <tr key={i.id} style={yaEmitido ? { color: '#94a3b8' } : {}}>
+                        <td style={styles.tdItem}>
+                          <input type="checkbox" disabled={yaEmitido} checked={!yaEmitido && !!incluir[i.id]} onChange={(e) => setIncluir({ ...incluir, [i.id]: e.target.checked })} />
+                        </td>
+                        <td style={styles.tdItem}>{i.producto}{i.solicitud_id ? ` (SC-${i.solicitud_id})` : ''}</td>
+                        <td style={styles.tdItem}>{i.cantidad}</td>
+                        <td style={styles.tdItem}>
+                          {yaEmitido ? (
+                            <span>Emitido en OC-{String(i.orden_compra_id).padStart(4, '0')} · {c.presupuestos.find((p) => p.id === i.presupuesto_adjudicado_id)?.proveedor}</span>
+                          ) : (
+                            <select style={styles.input} value={asignacion[i.id] ?? ''} onChange={(e) => setAsignacion({ ...asignacion, [i.id]: Number(e.target.value) })}>
+                              {c.presupuestos.filter((p) => ofertas[p.id]).map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.proveedor} · {pesos(ofertas[p.id].subtotal_pesos)}{c.calculo.items.find((ci) => ci.id === i.id)?.mejor_presupuesto_id === p.id ? ' (mejor precio)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
+                Se genera una orden por cada proveedor elegido. Los ítems sin marcar quedan para emitir más adelante, sin volver a aprobar.
+                Aprobado hasta {pesos(c.monto_maximo ?? c.calculo.monto_maximo)}.
+              </div>
+            </div>
+          )}
           <div style={styles.grid2}>
             <input style={styles.input} placeholder="Autoriza" value={ocForm.autoriza} onChange={(e) => setOcForm({ ...ocForm, autoriza: e.target.value })} />
             <select style={styles.input} value={ocForm.formaPago} onChange={(e) => setOcForm({ ...ocForm, formaPago: e.target.value })}>
@@ -438,7 +524,7 @@ COMPRA URGENTE: se envía con ${c.calculo.presupuestos_validos} presupuesto(s) e
             <input style={styles.input} placeholder="Retira" value={ocForm.retira} onChange={(e) => setOcForm({ ...ocForm, retira: e.target.value })} />
             <textarea style={{ ...styles.textarea, gridColumn: '1 / -1' }} placeholder="Especificaciones (opcional)" value={ocForm.especificaciones} onChange={(e) => setOcForm({ ...ocForm, especificaciones: e.target.value })} />
           </div>
-          <button style={{ ...styles.btnPrimario, marginTop: '10px' }} onClick={generarOrdenes} disabled={trabajando}><ShoppingCart size={16} /> Generar orden de compra</button>
+          <button style={{ ...styles.btnPrimario, marginTop: '10px' }} onClick={generarOrdenes} disabled={trabajando}><ShoppingCart size={16} /> {porItem ? 'Generar órdenes de los ítems marcados' : 'Generar orden de compra'}</button>
         </div>
       )}
 
@@ -556,6 +642,8 @@ const FormularioPresupuesto = ({ comparativo: c, inicial, proveedores, onCancela
 };
 
 const styles = {
+  thItem: { textAlign: 'left', padding: '6px 8px', borderBottom: '2px solid #e2e8f0', color: '#475569', fontSize: '12px' },
+  tdItem: { padding: '6px 8px', borderBottom: '1px solid #f1f5f9', verticalAlign: 'middle' },
   container: { padding: '20px 10px', backgroundColor: '#f1f5f9', minHeight: '100vh', boxSizing: 'border-box' },
   card: { background: 'white', borderRadius: '12px', padding: '24px', maxWidth: '1150px', margin: '0 auto 22px', boxShadow: '0 8px 18px rgba(15,23,42,0.08)' },
   cabecera: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' },

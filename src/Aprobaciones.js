@@ -88,6 +88,8 @@ const Aprobaciones = ({ user }) => {
             tipo="COMPARATIVO"
             referenciaId={abierto.id}
             esPropia={!user?.es_directorio && abierto.solicitudes.some((s) => s.usuario_id === user?.id)}
+            porItem={!!abierto.calculo.por_item}
+            montoMaximo={abierto.monto_maximo ?? abierto.calculo.monto_maximo}
             presupuesto={abierto.presupuestos.find((p) => p.id === seleccion)}
             totalPresupuesto={seleccion ? abierto.calculo.totales_presupuestos[seleccion]?.total_pesos : null}
             onDecidido={alDecidir}
@@ -169,20 +171,24 @@ const Aprobaciones = ({ user }) => {
   );
 };
 
-const PanelDecision = ({ tipo, referenciaId, presupuesto, totalPresupuesto, esPropia, onDecidido }) => {
+const PanelDecision = ({ tipo, referenciaId, presupuesto, totalPresupuesto, esPropia, porItem, montoMaximo, onDecidido }) => {
   const [comentario, setComentario] = useState('');
   const [enviando, setEnviando] = useState(false);
   const esComparativo = tipo === 'COMPARATIVO';
+  // Prioritaria: se aprueba el cuadro completo, sin elegir un presupuesto
+  const eligePresupuesto = esComparativo && !porItem;
 
   const decidir = async (decision) => {
-    if (decision === 'APROBAR' && esComparativo && !presupuesto) {
+    if (decision === 'APROBAR' && eligePresupuesto && !presupuesto) {
       return alert('Elegí en el cuadro qué presupuesto aprobás.');
     }
     if (decision !== 'APROBAR' && !comentario.trim()) {
       return alert(decision === 'RECHAZAR' ? 'Indicá el motivo del rechazo.' : 'Indicá las observaciones para el comprador.');
     }
     const textos = {
-      APROBAR: esComparativo ? `aprobar el presupuesto de ${presupuesto?.proveedor} (${pesos(totalPresupuesto)})` : 'aprobar',
+      APROBAR: porItem
+        ? `aprobar el cuadro completo hasta ${pesos(montoMaximo)} (el comprador emite las órdenes eligiendo el proveedor de cada ítem)`
+        : esComparativo ? `aprobar el presupuesto de ${presupuesto?.proveedor} (${pesos(totalPresupuesto)})` : 'aprobar',
       RECHAZAR: 'rechazar',
       OBSERVAR: 'observar (vuelve al comprador)',
     };
@@ -194,7 +200,7 @@ const PanelDecision = ({ tipo, referenciaId, presupuesto, totalPresupuesto, esPr
         referencia_id: referenciaId,
         decision,
         comentario: comentario.trim() || undefined,
-        ...(esComparativo && decision === 'APROBAR' ? { presupuesto_id: presupuesto.id } : {}),
+        ...(eligePresupuesto && decision === 'APROBAR' ? { presupuesto_id: presupuesto.id } : {}),
       });
       const r = res.data.resultado;
       alert(r === 'PENDIENTE'
@@ -215,7 +221,13 @@ const PanelDecision = ({ tipo, referenciaId, presupuesto, totalPresupuesto, esPr
           Incluye una solicitud tuya: no podés aprobarla, la tiene que aprobar otro aprobador. Sí podés observarla o rechazarla.
         </div>
       )}
-      {esComparativo && !esPropia && (
+      {porItem && !esPropia && (
+        <div style={styles.eleccion}>
+          <strong>Compra prioritaria:</strong> aprobás el cuadro completo una sola vez, hasta {pesos(montoMaximo)} con IVA
+          (suma del precio más alto de cada ítem). Después el comprador emite las órdenes eligiendo el proveedor de cada ítem.
+        </div>
+      )}
+      {eligePresupuesto && !esPropia && (
         <div style={presupuesto ? styles.eleccion : styles.sinEleccion}>
           {presupuesto
             ? <>Presupuesto elegido: <strong>{presupuesto.proveedor}</strong> · {pesos(totalPresupuesto)} con IVA</>
@@ -231,7 +243,7 @@ const PanelDecision = ({ tipo, referenciaId, presupuesto, totalPresupuesto, esPr
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
         {!esPropia && (
           <button style={{ ...styles.btnDecision, background: '#16a34a' }} disabled={enviando} onClick={() => decidir('APROBAR')}>
-            <CheckCircle size={16} /> {esComparativo && presupuesto ? `Aprobar ${presupuesto.proveedor}` : 'Aprobar'}
+            <CheckCircle size={16} /> {porItem ? 'Aprobar cuadro completo' : esComparativo && presupuesto ? `Aprobar ${presupuesto.proveedor}` : 'Aprobar'}
           </button>
         )}
         <button style={{ ...styles.btnDecision, background: '#ea580c' }} disabled={enviando} onClick={() => decidir('OBSERVAR')}><MessageSquare size={16} /> Observar</button>

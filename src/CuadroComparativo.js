@@ -123,7 +123,7 @@ const CuadroComparativo = ({ comparativo: c, modo = 'lectura', onSugerir, onEdit
                 const cotiza = (p.precios || []).length > 0;
                 return (
                   <th key={p.id} style={{ ...styles.th, minWidth: '180px', ...(resaltado(p) ? styles.colResaltada : {}) }}>
-                    {modo === 'aprobador' && cotiza && (
+                    {modo === 'aprobador' && cotiza && !calc.por_item && (
                       <label style={styles.elegir}>
                         <input type="radio" name={`elegir-${c.id}`} checked={seleccion === p.id} onChange={() => onSeleccionar(p.id)} />
                         Aprobar este
@@ -181,6 +181,8 @@ const CuadroComparativo = ({ comparativo: c, modo = 'lectura', onSugerir, onEdit
                   {presupuestos.map((p) => {
                     const oferta = ci.ofertas[p.id];
                     const mejor = ci.mejor_presupuesto_id === p.id;
+                    // Prioritaria: proveedor al que se emitió este ítem
+                    const emitido = calc.por_item && item.presupuesto_adjudicado_id === p.id && (c.items_emitidos || []).includes(item.id);
                     return (
                       <td key={p.id} style={{ ...styles.td, ...(mejor ? styles.celdaMejor : {}), ...(resaltado(p) ? styles.colResaltada : {}) }}>
                         {oferta ? (
@@ -189,6 +191,7 @@ const CuadroComparativo = ({ comparativo: c, modo = 'lectura', onSugerir, onEdit
                             <div style={styles.detalleCelda}>{enMoneda(oferta.precio_unitario, p.moneda)} c/u + IVA {oferta.iva}</div>
                             {p.moneda === 'USD' && <div style={styles.detalleCelda}>≈ {pesos(oferta.subtotal_pesos)}</div>}
                             {mejor && <div style={styles.textoMejor}>Mejor precio del ítem</div>}
+                            {emitido && <span style={{ ...styles.marcaAprobado, marginTop: '4px' }}><CheckCircle size={11} /> Emitido</span>}
                           </>
                         ) : (
                           <span style={{ color: '#cbd5e1' }}>No cotiza</span>
@@ -225,8 +228,23 @@ const CuadroComparativo = ({ comparativo: c, modo = 'lectura', onSugerir, onEdit
         <div style={styles.datoResumen}>
           <span style={styles.etiqueta}>Aprueba</span>
           <span style={styles.valor}>{NOMBRE_INSTANCIA[c.instancia || calc.tramo.instancia]}{c.es_programada ? ' · compra programada' : ''}</span>
-          <span style={styles.notaResumen}>Según el presupuesto más caro: {pesos(c.monto_maximo ?? calc.monto_maximo)}</span>
+          <span style={styles.notaResumen}>
+            {calc.por_item
+              ? `Prioritaria: suma del precio más alto de cada ítem: ${pesos(c.monto_maximo ?? calc.monto_maximo)}`
+              : `Según el presupuesto más caro: ${pesos(c.monto_maximo ?? calc.monto_maximo)}`}
+          </span>
         </div>
+        {calc.por_item && (
+          <div style={{ ...styles.datoResumen, borderColor: '#fdba74', background: '#fff7ed' }}>
+            <span style={styles.etiqueta}>Compra prioritaria</span>
+            <span style={styles.valor}>Se aprueba una vez · órdenes por ítem</span>
+            {['APROBADO', 'OC EMITIDA'].includes(c.estado) && (
+              <span style={styles.notaResumen}>
+                Emitido: {(c.items_emitidos || []).length} de {c.items.length} ítems · {pesos(c.total_adjudicado || 0)}
+              </span>
+            )}
+          </div>
+        )}
         <div style={styles.datoResumen}>
           <span style={styles.etiqueta}>Presupuestos</span>
           <span style={{ ...styles.valor, color: minimoOk ? '#166534' : '#b91c1c' }}>
