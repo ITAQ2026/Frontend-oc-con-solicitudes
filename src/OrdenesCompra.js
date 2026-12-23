@@ -3,7 +3,7 @@ import api from './api';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import FechaEditable from './FechaEditable';
-import { Package, Trash2, Plus, Save, Download, ClipboardList, Truck, CreditCard, History, EyeOff } from 'lucide-react';
+import { Package, Trash2, Plus, Save, Download, ClipboardList, Truck, CreditCard, History, EyeOff, RotateCcw } from 'lucide-react';
 
 const OrdenesCompra = ({ user }) => {
 
@@ -304,6 +304,22 @@ const OrdenesCompra = ({ user }) => {
     }
   };
 
+  // Borrado lógico: solo la cuenta de IT; las eliminadas solo le aparecen a ella
+  const puedeEliminar = !!user?.puede_eliminar_registros;
+  const eliminarOrden = async (orden, restaurar = false) => {
+    const ref = `OC-${String(orden.id).padStart(4, '0')}`;
+    const texto = restaurar
+      ? `¿Restaurar ${ref}? Vuelve a contar como compra de sus solicitudes.`
+      : `¿Eliminar ${ref}? Deja de verse para los demás y sus ítems vuelven a quedar pendientes en la solicitud. La podés restaurar desde acá.`;
+    if (!window.confirm(texto)) return;
+    try {
+      await api.patch(`/api/ordenes-compra/${orden.id}/${restaurar ? 'restaurar' : 'eliminar'}`);
+      cargarDatos();
+    } catch (err) {
+      alert("Error: " + (err.response?.data?.message || err.message));
+    }
+  };
+
   const ocultarOrden = async (orden) => {
     if (!isAdminPrincipal) return;
     const ok = window.confirm(`Ocultar OC-${String(orden.id).padStart(4, '0')} para los demás administradores?`);
@@ -342,6 +358,10 @@ const OrdenesCompra = ({ user }) => {
     btnAdd: { padding: '10px', width: '100%', borderRadius: '8px', border: '1px dashed #94a3b8', cursor: 'pointer', color: '#64748b', background: 'none', fontWeight: '600' },
     btnSubmit: { width: '100%', padding: '15px', background: '#0f172a', color: 'white', border: 'none', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', justifyContent: 'center', gap: '10px', fontSize: '16px' },
     btnPdfIcon: { backgroundColor: '#f1f5f9', border: '1px solid #e2e8f0', padding: '8px', borderRadius: '6px', cursor: 'pointer', color: '#0f172a' },
+    filaEliminada: { background: '#f8fafc', color: '#94a3b8' },
+    badgeEliminada: { display: 'inline-block', marginTop: '4px', background: '#fee2e2', color: '#b91c1c', borderRadius: '6px', padding: '1px 6px', fontSize: '10px', fontWeight: '800' },
+    btnRestaurar: { backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', padding: '8px', borderRadius: '6px', cursor: 'pointer', color: '#047857' },
+    btnEliminarOc: { backgroundColor: '#fff1f2', border: '1px solid #fecdd3', padding: '8px', borderRadius: '6px', cursor: 'pointer', color: '#e11d48' },
     btnHideIcon: { backgroundColor: '#fff7ed', border: '1px solid #fed7aa', padding: '8px', borderRadius: '6px', cursor: 'pointer', color: '#c2410c' },
     label: { fontSize: '11px', fontWeight: 'bold', color: '#475569', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '5px', textTransform: 'uppercase' }
   };
@@ -478,12 +498,16 @@ const OrdenesCompra = ({ user }) => {
               <th style={{padding: '12px'}}>FACTURAS</th>
               <th style={{padding: '12px', textAlign: 'right'}}>PDF</th>
               {isAdminPrincipal && <th style={{padding: '12px', textAlign: 'right'}}>OCULTAR</th>}
+              {puedeEliminar && <th style={{padding: '12px', textAlign: 'right'}}>ELIMINAR</th>}
             </tr>
           </thead>
           <tbody>
             {historial.map((oc) => (
-              <tr key={oc.id} style={{borderBottom: '1px solid #f1f5f9', fontSize: '14px'}}>
-                <td style={{padding: '12px', fontWeight: 'bold'}}>OC-{String(oc.id).padStart(4, '0')}</td>
+              <tr key={oc.id} style={{borderBottom: '1px solid #f1f5f9', fontSize: '14px', ...(oc.eliminada ? styles.filaEliminada : {})}}>
+                <td style={{padding: '12px', fontWeight: 'bold'}}>
+                  <span style={oc.eliminada ? {textDecoration: 'line-through'} : {}}>OC-{String(oc.id).padStart(4, '0')}</span>
+                  {oc.eliminada && <div style={styles.badgeEliminada} title={`Eliminada por ${oc.eliminada_por_email || ''} el ${oc.eliminada_fecha ? new Date(oc.eliminada_fecha).toLocaleString('es-AR') : ''}`}>ELIMINADA</div>}
+                </td>
                 <td style={{padding: '12px'}}>{refsSolicitudes(oc).length ? <span style={{color: '#0369a1', fontWeight: '600'}}>{refsSolicitudes(oc).join(', ')}</span> : <span style={{color: '#94a3b8'}}>Directa</span>}</td>
                 <td style={{padding: '12px'}}>
                   <FechaEditable
@@ -508,6 +532,15 @@ const OrdenesCompra = ({ user }) => {
                       <span style={{fontSize: '11px', color: '#94a3b8', fontWeight: '700'}}>Oculta</span>
                     ) : (
                       <button onClick={() => ocultarOrden(oc)} style={styles.btnHideIcon} title="Ocultar a otros admins"><EyeOff size={16}/></button>
+                    )}
+                  </td>
+                )}
+                {puedeEliminar && (
+                  <td style={{padding: '12px', textAlign: 'right'}}>
+                    {oc.eliminada ? (
+                      <button onClick={() => eliminarOrden(oc, true)} style={styles.btnRestaurar} title="Restaurar orden"><RotateCcw size={16}/></button>
+                    ) : (
+                      <button onClick={() => eliminarOrden(oc)} style={styles.btnEliminarOc} title="Eliminar orden (se puede restaurar)"><Trash2 size={16}/></button>
                     )}
                   </td>
                 )}

@@ -101,7 +101,10 @@ const CuadroComparativo = ({ comparativo: c, modo = 'lectura', onSugerir, onEdit
   const presupuestos = c.presupuestos || [];
   const votos = votosPorPresupuesto(c);
   const calcItem = (itemId) => calc.items.find((i) => i.id === itemId) || { ofertas: {} };
-  const minimoOk = calc.presupuestos_validos >= calc.tramo.minimoPresupuestos;
+  const minimo = calc.minimo_presupuestos ?? calc.tramo.minimoPresupuestos;
+  const minimoOk = calc.presupuestos_validos >= minimo;
+  // Urgente con menos presupuestos que el mínimo normal del tramo
+  const excepcion = c.es_urgente && calc.presupuestos_validos < calc.tramo.minimoPresupuestos;
   const sugerido = presupuestos.find((p) => p.id === c.presupuesto_sugerido_id);
   const aprobado = presupuestos.find((p) => p.id === c.presupuesto_aprobado_id);
 
@@ -227,8 +230,9 @@ const CuadroComparativo = ({ comparativo: c, modo = 'lectura', onSugerir, onEdit
         <div style={styles.datoResumen}>
           <span style={styles.etiqueta}>Presupuestos</span>
           <span style={{ ...styles.valor, color: minimoOk ? '#166534' : '#b91c1c' }}>
-            {calc.presupuestos_validos} cargados · mínimo {calc.tramo.minimoPresupuestos}
+            {calc.presupuestos_validos} cargados · mínimo {minimo}
           </span>
+          {c.es_urgente && <span style={styles.notaResumen}>Compra urgente (mínimo normal: {calc.tramo.minimoPresupuestos})</span>}
         </div>
         {sugerido && (
           <div style={styles.datoResumen}>
@@ -249,6 +253,13 @@ const CuadroComparativo = ({ comparativo: c, modo = 'lectura', onSugerir, onEdit
           </div>
         )}
       </div>
+
+      {excepcion && modo !== 'comprador' && (
+        <div style={styles.urgente}>
+          <strong>COMPRA URGENTE:</strong> se envió con {calc.presupuestos_validos} presupuesto{calc.presupuestos_validos === 1 ? '' : 's'} en lugar de {calc.tramo.minimoPresupuestos}.
+          {c.motivo_urgencia && <div style={{ marginTop: '4px' }}><strong>Motivo:</strong> {c.motivo_urgencia}</div>}
+        </div>
+      )}
 
       {c.motivo_adjudicacion && modo !== 'comprador' && (
         <div style={styles.motivo}><strong>Comentario del comprador:</strong> {c.motivo_adjudicacion}</div>
@@ -274,6 +285,9 @@ export const exportarCuadroPDF = (c) => {
     `Estado: ${c.estado}${c.es_programada ? ' · Compra programada' : ''}   ·   Armado por: ${c.creado_por_nombre || ''}   ·   Fecha: ${new Date(c.fecha_creacion).toLocaleDateString('es-AR')}`,
     `Solicitudes: ${solicitudes}`,
     c.cotizacion_usd ? `Cotización dólar: ${pesos(c.cotizacion_usd)}` : '',
+    c.es_urgente && calc.presupuestos_validos < calc.tramo.minimoPresupuestos
+      ? `COMPRA URGENTE: ${calc.presupuestos_validos} presupuesto(s) en lugar de ${calc.tramo.minimoPresupuestos}. Motivo: ${c.motivo_urgencia || ''}`
+      : '',
   ].filter(Boolean);
   doc.text(doc.splitTextToSize(lineas.join('\n'), 270), 14, 22);
 
@@ -325,7 +339,7 @@ export const exportarCuadroPDF = (c) => {
   doc.setFont('helvetica', 'bold');
   const aprobado = presupuestos.find((p) => p.id === c.presupuesto_aprobado_id);
   doc.text(
-    `Aprueba: ${NOMBRE_INSTANCIA[c.instancia || calc.tramo.instancia]}   ·   Presupuestos: ${calc.presupuestos_validos} (mínimo ${calc.tramo.minimoPresupuestos})${aprobado ? `   ·   Aprobado: ${aprobado.proveedor} ${pesos(c.total_adjudicado ?? calc.total_adjudicado)}` : ''}`,
+    `Aprueba: ${NOMBRE_INSTANCIA[c.instancia || calc.tramo.instancia]}   ·   Presupuestos: ${calc.presupuestos_validos} (mínimo ${calc.minimo_presupuestos ?? calc.tramo.minimoPresupuestos})${aprobado ? `   ·   Aprobado: ${aprobado.proveedor} ${pesos(c.total_adjudicado ?? calc.total_adjudicado)}` : ''}`,
     14, y,
   );
   doc.setFont('helvetica', 'normal');
@@ -377,6 +391,7 @@ const styles = {
   valorGrande: { fontSize: '16px', fontWeight: '800', color: '#166534' },
   notaResumen: { fontSize: '11px', color: '#64748b' },
   motivo: { marginTop: '12px', background: '#f8fafc', borderLeft: '4px solid #0369a1', padding: '10px 12px', fontSize: '13px', borderRadius: '6px' },
+  urgente: { marginTop: '12px', padding: '10px 14px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fca5a5', color: '#991b1b', fontSize: '13px' },
   historial: { marginTop: '18px' },
   subtitulo: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#475569', textTransform: 'uppercase', margin: '0 0 8px' },
   filaHistorial: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', padding: '8px 0', borderBottom: '1px solid #f1f5f9', fontSize: '13px' },

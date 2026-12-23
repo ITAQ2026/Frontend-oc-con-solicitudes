@@ -48,7 +48,7 @@ const Facturas = ({ user }) => {
         api.get('/api/ordenes-compra'),
         api.get('/api/facturas'),
       ]);
-      setOrdenes(resOrdenes.data || []);
+      setOrdenes((resOrdenes.data || []).filter((o) => !o.eliminada));
       setFacturas(resFacturas.data || []);
     } catch (err) {
       console.error('Error cargando facturas:', err);

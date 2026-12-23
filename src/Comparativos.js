@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import api from './api';
-import { Scale, Plus, Trash2, Save, Send, Download, ShoppingCart, ArrowLeft, X, Paperclip, AlertTriangle } from 'lucide-react';
+import { Scale, Plus, Trash2, Save, Send, Download, ShoppingCart, ArrowLeft, X, Paperclip, AlertTriangle, RotateCcw } from 'lucide-react';
 import CuadroComparativo, { HistorialDecisiones, exportarCuadroPDF, refCC, pesos, colorEstado, NOMBRE_INSTANCIA } from './CuadroComparativo';
 
 const EDITABLES = ['BORRADOR', 'OBSERVADO'];
@@ -17,7 +17,9 @@ const presupuestoVacio = () => ({
   condicion_pago: '', plazo_entrega: '', observaciones: '', adjunto: undefined, adjunto_nombre: '', precios: {},
 });
 
-const Comparativos = () => {
+const Comparativos = ({ user }) => {
+  // Borrado lógico: solo la cuenta de IT; los eliminados solo le aparecen a ella
+  const puedeEliminar = !!user?.puede_eliminar_registros;
   const [lista, setLista] = useState([]);
   const [vista, setVista] = useState('lista'); // lista | nuevo | detalle
   const [actual, setActual] = useState(null);
@@ -49,6 +51,19 @@ const Comparativos = () => {
 
   const volver = () => { setVista('lista'); setActual(null); cargarLista(); };
 
+  const eliminarLogico = async (c, restaurar = false) => {
+    const texto = restaurar
+      ? `¿Restaurar ${refCC(c.id)}?`
+      : `¿Eliminar ${refCC(c.id)}? Deja de verse para los demás y sus solicitudes quedan libres. Lo podés restaurar desde acá.`;
+    if (!window.confirm(texto)) return;
+    try {
+      await api.patch(`/api/comparativos/${c.id}/${restaurar ? 'restaurar' : 'eliminar'}`);
+      cargarLista();
+    } catch (err) {
+      alert('Error: ' + errorDe(err));
+    }
+  };
+
   return (
     <div style={styles.container}>
       {vista === 'lista' && (
@@ -73,19 +88,32 @@ const Comparativos = () => {
                   <th style={styles.th}>Total aprobado</th>
                   <th style={styles.th}>Aprueba</th>
                   <th style={styles.th}>Armó</th>
+                  {puedeEliminar && <th style={styles.th}>Eliminar</th>}
                 </tr>
               </thead>
               <tbody>
-                {lista.length === 0 && <tr><td colSpan={7} style={styles.vacio}>Todavía no hay comparativos.</td></tr>}
+                {lista.length === 0 && <tr><td colSpan={puedeEliminar ? 8 : 7} style={styles.vacio}>Todavía no hay comparativos.</td></tr>}
                 {lista.map((c) => (
-                  <tr key={c.id} style={{ cursor: 'pointer' }} onClick={() => abrir(c.id)}>
-                    <td style={{ ...styles.td, fontWeight: '800' }}>{refCC(c.id)}</td>
+                  <tr key={c.id} style={{ cursor: 'pointer', ...(c.eliminado ? { background: '#f8fafc', color: '#94a3b8' } : {}) }} onClick={() => abrir(c.id)}>
+                    <td style={{ ...styles.td, fontWeight: '800' }}>
+                      <span style={c.eliminado ? { textDecoration: 'line-through' } : {}}>{refCC(c.id)}</span>
+                      {c.eliminado && <div style={styles.badgeEliminado} title={`Eliminado por ${c.eliminado_por_email || ''} el ${c.eliminado_fecha ? new Date(c.eliminado_fecha).toLocaleString('es-AR') : ''}`}>ELIMINADO</div>}
+                    </td>
                     <td style={styles.td}>{new Date(c.fecha_creacion).toLocaleDateString('es-AR')}</td>
                     <td style={styles.td}>{c.solicitudes.map((s) => `SC-${s.id}`).join(', ')}</td>
                     <td style={styles.td}><span style={colorEstado(c.estado)}>{c.estado}</span></td>
                     <td style={styles.td}>{c.total_adjudicado ? pesos(c.total_adjudicado) : '-'}</td>
                     <td style={styles.td}>{c.instancia ? NOMBRE_INSTANCIA[c.instancia].split(' (')[0] : '-'}</td>
                     <td style={styles.td}>{c.creado_por_nombre}</td>
+                    {puedeEliminar && (
+                      <td style={styles.td} onClick={(e) => e.stopPropagation()}>
+                        {c.eliminado ? (
+                          <button style={styles.btnRestaurar} onClick={() => eliminarLogico(c, true)} title="Restaurar comparativo"><RotateCcw size={15} /></button>
+                        ) : (
+                          <button style={styles.btnEliminar} onClick={() => eliminarLogico(c)} title="Eliminar comparativo (se puede restaurar)"><Trash2 size={15} /></button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -215,6 +243,8 @@ const DetalleComparativo = ({ comparativo: c, onVolver, onRecargar }) => {
   const [presupuesto, setPresupuesto] = useState(null); // formulario abierto
   const [cotizacion, setCotizacion] = useState(c.cotizacion_usd || '');
   const [motivo, setMotivo] = useState(c.motivo_adjudicacion || '');
+  const [urgente, setUrgente] = useState(!!c.es_urgente);
+  const [motivoUrgencia, setMotivoUrgencia] = useState(c.motivo_urgencia || '');
   const [proveedores, setProveedores] = useState([]);
   const [ocForm, setOcForm] = useState({ autoriza: 'LUCRECIA CAPÓ LLORENTE', direccionDescarga: 'Av Brigadier Gral San Martin 235 - 5900 Villa María - Cba.', formaPago: 'TRANSFERENCIA', retira: '', especificaciones: '' });
   const [trabajando, setTrabajando] = useState(false);
@@ -222,7 +252,17 @@ const DetalleComparativo = ({ comparativo: c, onVolver, onRecargar }) => {
   useEffect(() => {
     setCotizacion(c.cotizacion_usd || '');
     setMotivo(c.motivo_adjudicacion || '');
+    setUrgente(!!c.es_urgente);
+    setMotivoUrgencia(c.motivo_urgencia || '');
   }, [c]);
+
+  // Datos del panel de envío que se guardan juntos
+  const datosEnvio = () => ({
+    cotizacion_usd: cotizacion === '' ? null : Number(cotizacion),
+    motivo_adjudicacion: motivo,
+    es_urgente: urgente,
+    motivo_urgencia: motivoUrgencia,
+  });
 
   useEffect(() => {
     api.get('/api/proveedores').then((res) => setProveedores(res.data || [])).catch(() => {});
@@ -255,19 +295,22 @@ const DetalleComparativo = ({ comparativo: c, onVolver, onRecargar }) => {
     setPresupuesto({ ...p, fecha: p.fecha || '', validez: p.validez || '', condicion_pago: p.condicion_pago || '', plazo_entrega: p.plazo_entrega || '', observaciones: p.observaciones || '', adjunto: undefined, precios });
   };
 
-  const guardarDatos = () => ejecutar(() => api.patch(`/api/comparativos/${c.id}`, {
-    cotizacion_usd: cotizacion === '' ? null : Number(cotizacion),
-    motivo_adjudicacion: motivo,
-  }), 'Datos guardados.');
+  const guardarDatos = () => ejecutar(() => api.patch(`/api/comparativos/${c.id}`, datosEnvio()), 'Datos guardados.');
 
   const enviar = () => {
     const texto = c.calculo.tramo.instancia === 'NINGUNA'
       ? 'Ningún presupuesto supera $200.000: queda aprobado el presupuesto sugerido sin pasar por aprobadores. ¿Continuar?'
       : `Se envía a aprobación de: ${NOMBRE_INSTANCIA[c.calculo.tramo.instancia]}, que elegirá qué presupuesto aprobar. Se les avisa por mail. ¿Continuar?`;
-    if (!window.confirm(texto)) return;
+    if (urgente && !motivoUrgencia.trim()) return alert('Indicá el motivo de la urgencia.');
+    const avisoUrgente = urgente && c.calculo.presupuestos_validos < c.calculo.tramo.minimoPresupuestos
+      ? `
+
+COMPRA URGENTE: se envía con ${c.calculo.presupuestos_validos} presupuesto(s) en lugar de ${c.calculo.tramo.minimoPresupuestos}. Los aprobadores van a ver el motivo.`
+      : '';
+    if (!window.confirm(texto + avisoUrgente)) return;
     ejecutar(async () => {
       // Guarda primero la cotización y el motivo que estén en pantalla
-      await api.patch(`/api/comparativos/${c.id}`, { cotizacion_usd: cotizacion === '' ? null : Number(cotizacion), motivo_adjudicacion: motivo });
+      await api.patch(`/api/comparativos/${c.id}`, datosEnvio());
       return api.post(`/api/comparativos/${c.id}/enviar`);
     }, (res) => `Comparativo ${res.data.estado === 'APROBADO' ? 'aprobado' : 'enviado a aprobación'}.`);
   };
@@ -348,6 +391,22 @@ const DetalleComparativo = ({ comparativo: c, onVolver, onRecargar }) => {
               <textarea style={styles.textarea} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej: por qué sugerís ese presupuesto: plazo de entrega, calidad, proveedor habitual..." />
             </div>
           </div>
+          {(c.calculo.tramo.minimoPresupuestos > 1 || urgente) && (
+            <div style={styles.cajaUrgente}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '700', color: '#991b1b', cursor: 'pointer' }}>
+                <input type="checkbox" checked={urgente} onChange={(e) => setUrgente(e.target.checked)} disabled={trabajando} />
+                Compra urgente: enviar con menos de {c.calculo.tramo.minimoPresupuestos} presupuestos
+              </label>
+              {urgente && (
+                <>
+                  <div style={{ fontSize: '12px', color: '#7f1d1d', margin: '6px 0' }}>
+                    Se puede enviar desde 1 presupuesto. La aprobación sigue siendo de {NOMBRE_INSTANCIA[c.calculo.tramo.instancia]}, que ve este motivo antes de decidir. Queda registrado en el historial.
+                  </div>
+                  <textarea style={styles.textarea} value={motivoUrgencia} onChange={(e) => setMotivoUrgencia(e.target.value)} placeholder="Motivo obligatorio: por qué no se pueden esperar más presupuestos" />
+                </>
+              )}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
             <button style={styles.btnSecundario} onClick={guardarDatos} disabled={trabajando}><Save size={16} /> Guardar</button>
             <button style={styles.btnPrimario} onClick={enviar} disabled={trabajando}><Send size={16} /> {c.estado === 'OBSERVADO' ? 'Reenviar a aprobación' : 'Enviar a aprobación'}</button>
@@ -529,6 +588,10 @@ const styles = {
   grid2: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px' },
   grid3: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' },
   panelEnvio: { marginTop: '18px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '16px' },
+  badgeEliminado: { display: 'inline-block', marginTop: '4px', background: '#fee2e2', color: '#b91c1c', borderRadius: '6px', padding: '1px 6px', fontSize: '10px', fontWeight: '800' },
+  btnEliminar: { background: '#fff1f2', border: '1px solid #fecdd3', color: '#e11d48', borderRadius: '6px', padding: '6px', cursor: 'pointer', display: 'inline-flex' },
+  btnRestaurar: { background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', borderRadius: '6px', padding: '6px', cursor: 'pointer', display: 'inline-flex' },
+  cajaUrgente: { marginTop: '12px', padding: '10px 14px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fca5a5' },
   alertaNaranja: { marginTop: '10px', marginBottom: '10px', background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: '8px', padding: '10px 12px', fontSize: '13px' },
   alertaRoja: { marginBottom: '10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: '8px', padding: '10px 12px', fontSize: '13px' },
 };
